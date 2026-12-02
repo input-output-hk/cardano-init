@@ -22,8 +22,23 @@ detect = [{ file = "package.json", contains = "@evolution-sdk" }]
 [roles.off-chain]
 template = "evolution/off-chain"
 
-# Evolution SDK connects through its Blockfrost or Kupmios (Kupo + Ogmios)
-# providers. It has no UTxORPC provider yet, so it cannot use a UTxORPC/TRP-only
-# provider such as Dolos.
+# Evolution SDK is driven through its own provider constructors: a
+# Blockfrost-compatible one (a public Blockfrost endpoint, or a Yaci devnet,
+# which serves the same API) and a Kupmios one, which needs Kupo `and` Ogmios
+# together — Kupo indexes the chain, Ogmios submits and evaluates transactions.
+#
+# Kupo on its own is therefore not a provider for Evolution: it only serves the
+# index half of a Kupmios pair, so it cannot submit or evaluate anything, and a
+# Kupo-only selection would hand Evolution an endpoint it can only read from.
+# Declaring bare `kupo` here made the compatibility gate accept exactly that
+# combination (it matches on the union of served seams), so the seam is left
+# out — same reasoning as `dolos.toml` declining to serve `blockfrost`.
+#
+# `ogmios` stays listed: a Kupmios selection (Kupo + Ogmios) must remain
+# selectable, and Ogmios never overwrites INDEXER_URL, so it cannot point the
+# project at the wrong chain index the way a bare Kupo does.
+#
+# Evolution has no UTxORPC provider yet, so it cannot use a UTxORPC/TRP-only
+# provider such as Dolos either.
 [compat]
-consumes = ["blockfrost", "kupo", "ogmios"]
+consumes = ["blockfrost", "ogmios"]
