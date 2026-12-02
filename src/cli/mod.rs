@@ -490,6 +490,54 @@ mod tests {
         assert!(res.is_ok(), "expected Ok, got {res:?}");
     }
 
+    fn evolution_infra_args(infra: &[&str], ignore_warning: bool) -> InitArgs {
+        InitArgs {
+            name: Some("compat-demo".to_string()),
+            off_chain: Some("evolution".to_string()),
+            infra: infra.iter().map(|t| (*t).to_string()).collect(),
+            dry_run: true,
+            ignore_warning,
+            ..InitArgs::default()
+        }
+    }
+
+    #[test]
+    fn incompatible_offchain_infra_is_gated() {
+        // Evolution's Kupmios provider needs Kupo AND Ogmios; Kupo alone can
+        // index the chain but can't submit or evaluate transactions.
+        let registry = Registry::load().unwrap();
+        let err = run_init(&evolution_infra_args(&["kupo"], false), &registry, true).unwrap_err();
+        assert_eq!(err.code(), "incompatible_tools");
+        assert_eq!(err.exit_code(), 2);
+        let ctx = err.context();
+        assert_eq!(ctx["remedy"], "--ignore-warning");
+        assert_eq!(string_array(&ctx["tools"]), vec!["evolution", "kupo"]);
+        // The report must point at a provider that does work (not back at Kupo).
+        let providers = string_array(&ctx["compatible_providers"]);
+        assert!(providers.contains(&"ogmios"), "got {providers:?}");
+        assert!(providers.contains(&"yaci"), "got {providers:?}");
+        assert!(!providers.contains(&"kupo"), "got {providers:?}");
+    }
+
+    #[test]
+    fn incompatible_offchain_infra_allowed_with_ignore_warning() {
+        let registry = Registry::load().unwrap();
+        let res = run_init(&evolution_infra_args(&["kupo"], true), &registry, true);
+        assert!(res.is_ok(), "expected Ok, got {res:?}");
+    }
+
+    #[test]
+    fn evolution_with_kupmios_passes_the_gate() {
+        // The supported Kupmios setup (Kupo + Ogmios) must stay selectable.
+        let registry = Registry::load().unwrap();
+        let res = run_init(
+            &evolution_infra_args(&["kupo", "ogmios"], false),
+            &registry,
+            true,
+        );
+        assert!(res.is_ok(), "expected Ok, got {res:?}");
+    }
+
     #[test]
     fn era_mismatch_is_reported_before_incompatibility() {
         let mut registry = Registry::load().unwrap();

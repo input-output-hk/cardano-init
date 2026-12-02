@@ -201,13 +201,16 @@ empty/false, so a tool without `[compat]` imposes no constraint.
 
 ```toml
 [compat]
-consumes = ["blockfrost", "kupo", "ogmios"]   # off-chain: seam(s) it can consume (e.g. Evolution)
+consumes = ["blockfrost", "kupo", "ogmios"]   # off-chain: seam(s) it can consume (e.g. Blaze)
 serves   = ["blockfrost"]                      # devnet/infra: seam(s) it exposes (e.g. Yaci, Dingo)
 self_contained_devnet = true                   # bundles its own devnet → needs no devnet role (e.g. Tx3)
 ```
 
 Seam vocabulary (`Seam` enum, closed like `Role`; unknown value → `RegistryError::UnknownSeam` at
-load): `blockfrost`, `u5c`, `trp`, `ogmios`, `kupo`.
+load): `blockfrost`, `u5c`, `trp`, `ogmios`, `kupo`. `ogmios` and `kupo` name the two halves of a
+Kupmios provider; because the gate matches on the union of served seams, a tool that needs *both*
+lists only `ogmios` — listing `kupo` as well would let a Kupo-only selection through, and Kupo
+alone cannot submit or evaluate transactions (see §3.2.2, and `evolution.toml`).
 
 `system_deps` is **per-tool, flat** (§9.1): it applies whenever the tool is selected for any role.
 Each entry is a bare dep id (`"node"`) or a single-key table with a pin or a floor
@@ -271,6 +274,17 @@ selected providers:
   conflict, and an off-chain tool with no local provider falls back to a public one (§7). A seam is
   declared only when a tool can actually build the reference example over it — e.g. Dolos serves
   `u5c`, not `blockfrost`, because its minibf omits tx evaluation.
+
+The union rule has a sharp edge worth stating: a provider that only covers *half* of a pairing is not
+a seam, and listing it is a data bug rather than a permissive convenience. Kupo is the worked case —
+it indexes the chain, but submitting and evaluating transactions is Ogmios's half of a Kupmios
+provider. Evolution SDK's `KupmiosProvider(kupoUrl, ogmiosUrl)` routes `getUtxos`/`getDatum` to Kupo
+and `evaluateTx`/`submitTx` to Ogmios, and its generated template has no Kupmios branch at all, so
+`--off-chain evolution --infra kupo` would scaffold a project pointed at an indexer it can only read
+from. `evolution.toml` therefore declares `["blockfrost", "ogmios"]`: the Blockfrost seam covers the
+public and Yaci-devnet paths, `ogmios` keeps a Kupmios selection (Kupo + Ogmios) valid, and a
+Kupo-only selection is rejected with `incompatible_tools` naming the providers that do work. Blaze,
+Apollo and Lucid Evolution have a Kupmios code path, so `kupo` remains declared for them.
 
 Enforcement mirrors the experimental gate (§3.2.1):
 
