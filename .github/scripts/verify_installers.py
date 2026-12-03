@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,6 +109,47 @@ UNREADABLE_VERSIONS: dict[tuple[str, str], str] = {
 
 VERSION_TIMEOUT = 30
 
+# An install command is retried only when its failure looks like the network,
+# not like the recipe. A registry timeout or a 503 says nothing about whether
+# the recipe still works, and reporting it as broken costs a triage round on a
+# recipe that was fine.
+ATTEMPTS = int(os.environ.get("INSTALLER_CHECK_ATTEMPTS", "3"))
+BACKOFF_SECONDS = float(os.environ.get("INSTALLER_CHECK_BACKOFF", "30"))
+
+# Lowercased fragments of install output that mean "try again", not "broken".
+TRANSIENT_MARKERS = (
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "temporary failure resolving",
+    "connection timed out",
+    "connection reset by peer",
+    "network is unreachable",
+    "tls handshake timeout",
+    "read timed out",
+    "operation timed out",
+    "eai_again",
+    "etimedout",
+    "econnreset",
+    "econnrefused",
+    "socket hang up",
+    "502 bad gateway",
+    "503 service unavailable",
+    "504 gateway time-out",
+    "429 too many requests",
+    "curl: (6)",
+    "curl: (7)",
+    "curl: (18)",
+    "curl: (28)",
+    "curl: (35)",
+    "curl: (52)",
+    "curl: (56)",
+    "failed to fetch",
+    "failed to download",
+    "cannot download",
+    "gpg: keyserver receive failed",
+    "temporary error",
+)
+
 
 @dataclass(frozen=True)
 class Unattended:
@@ -165,6 +207,8 @@ class Result:
     method: Method
     status: str
     detail: str = ""
+    # How many times the install command ran; more than one means it was retried.
+    attempts: int = 0
 
 
 def load_toml(path: Path) -> dict:
@@ -421,12 +465,13 @@ def missing_binaries(method: Method, path: str) -> str:
     return ", ".join(b for b in method.binaries if not shutil.which(b, path=path))
 
 
-def run_on_pty(command: str, env: dict[str, str], answers: tuple[tuple[str, str], ...]) -> int:
+def run_on_pty(command: str, env: dict[str, str], answers: tuple[tuple[str, str], ...]) -> tuple[int, str]:
     """Run `command` on a pseudo-terminal, replying to each prompt once."""
     import pty
 
     pending = [(re.compile(pattern), reply) for pattern, reply in answers]
     seen = b""
+    transcript: list[str] = []
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe("sh", ["sh", "-c", command], env)
@@ -439,6 +484,7 @@ def run_on_pty(command: str, env: dict[str, str], answers: tuple[tuple[str, str]
             break
         sys.stdout.buffer.write(chunk)
         sys.stdout.flush()
+        transcript.append(chunk.decode(errors="replace"))
         seen = (seen + chunk)[-8192:]
         text = seen.decode(errors="replace")
         for item in list(pending):
@@ -446,11 +492,11 @@ def run_on_pty(command: str, env: dict[str, str], answers: tuple[tuple[str, str]
                 os.write(fd, item[1].encode())
                 pending.remove(item)
     _, status = os.waitpid(pid, 0)
-    return os.waitstatus_to_exitcode(status)
+    return os.waitstatus_to_exitcode(status), "".join(transcript)
 
 
-def run(method: Method, command: str) -> int:
-    """Execute `command`, applying the method's unattended settings."""
+def run(method: Method, command: str) -> tuple[int, str]:
+    """Execute `command`, echoing its output; return the exit code and that output."""
     env = dict(os.environ)
     unattended = UNATTENDED.get(method.target)
     if unattended:
@@ -458,7 +504,24 @@ def run(method: Method, command: str) -> int:
         print(f"  (unattended: {unattended.note})", flush=True)
         if unattended.answers:
             return run_on_pty(command, env, unattended.answers)
-    return subprocess.run(command, shell=True, env=env).returncode
+    # Streamed as well as captured: a long install must still show progress in
+    # the job log, and the retry decision needs the text after it finishes.
+    process = subprocess.Popen(
+        command,
+        shell=True,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        bufsize=1,
+    )
+    lines: list[str] = []
+    for line in process.stdout or []:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        lines.append(line)
+    return process.wait(), "".join(lines)
 
 
 def winget_lists(arg: str) -> bool:
@@ -509,13 +572,47 @@ def version_problem(method: Method, path: str) -> str:
     return f"installed version is {version or 'unreadable'}, expected {method.pin}"
 
 
-def verify_one(method: Method, ran: dict[str, int], preexisting: set[str]) -> Result:
+def is_transient(code: int, output: str) -> bool:
+    """Return whether a failed install looks like a network hiccup, not a bad recipe."""
+    if code == 0:
+        return False
+    lowered = output.lower()
+    return any(marker in lowered for marker in TRANSIENT_MARKERS)
+
+
+def install(method: Method, command: str, ran: dict[str, tuple[int, str, int]]) -> tuple[int, str, int]:
+    """Run an install command, retrying transient failures.
+
+    Returns the exit code, the output of the last attempt, and how many attempts
+    ran. A hard failure (unknown package, removed formula) is not retried: only a
+    network-looking one is, because that one says nothing about the recipe.
+    """
+    if command in ran:
+        return ran[command]
+    code, output = 0, ""
+    attempt = 1
+    for attempt in range(1, max(1, ATTEMPTS) + 1):
+        code, output = run(method, command)
+        if code == 0 or attempt == ATTEMPTS or not is_transient(code, output):
+            break
+        delay = BACKOFF_SECONDS * attempt
+        print(
+            f"  ~ transient failure (exit {code}); retrying in {delay:.0f}s "
+            f"({attempt}/{ATTEMPTS})",
+            flush=True,
+        )
+        time.sleep(delay)
+    ran[command] = (code, output, attempt)
+    return ran[command]
+
+
+def verify_one(method: Method, ran: dict[str, tuple[int, str, int]], preexisting: set[str]) -> Result:
     """Run one install command and check what it installed.
 
     Every binary must land on PATH, at the pinned version when the command
     installs one. `nix` and `brew` binaries must come from the package itself,
     and `winget` must list it. The exit code only warns, because some installers
-    fail after installing.
+    fail after installing. A transient failure is retried before that warning.
     """
     command = method.command
     path = ""
@@ -526,27 +623,35 @@ def verify_one(method: Method, ran: dict[str, int], preexisting: set[str]) -> Re
         path = str(profile / "bin")
 
     # Recipes can share a command (rust and rustup), so run it once.
-    if command not in ran:
-        ran[command] = run(method, command)
-    if ran[command] != 0:
-        print(f"  ! install command exited {ran[command]}", flush=True)
+    code, output, attempts = install(method, command, ran)
+    suffix = f" after {attempts} attempts" if attempts > 1 else ""
+    if code != 0:
+        if is_transient(code, output):
+            print(f"  ! install command still failing on network errors{suffix} (exit {code})", flush=True)
+        else:
+            print(f"  ! install command exited {code}{suffix}", flush=True)
 
     path = path or lookup_path()
     if missing := missing_binaries(method, path):
-        return Result(method, "failed", f"not found after install: {missing}")
+        return Result(method, "failed", f"not found after install{suffix}: {missing}", attempts)
     if method.installer == "brew":
         path = brew_bin_dir(method.target)
         if missing := missing_binaries(method, path):
-            return Result(method, "failed", f"the recipe doesn't provide: {missing}")
+            return Result(method, "failed", f"the recipe doesn't provide: {missing}", attempts)
     if method.installer == "winget" and not winget_lists(method.target):
-        return Result(method, "failed", "`winget list` doesn't show the package")
+        return Result(method, "failed", "`winget list` doesn't show the package", attempts)
     if problem := version_problem(method, path):
-        return Result(method, "failed", problem)
+        return Result(method, "failed", problem, attempts)
 
     already = ", ".join(sorted(preexisting & set(method.binaries)))
     if already and method.installer not in ("nix", "brew", "winget"):
-        return Result(method, "unproven", f"already on PATH before install: {already}")
-    return Result(method, "installed", UNREADABLE_VERSIONS.get((method.dep_id, method.installer), ""))
+        return Result(method, "unproven", f"already on PATH before install: {already}", attempts)
+    return Result(
+        method,
+        "installed",
+        UNREADABLE_VERSIONS.get((method.dep_id, method.installer), ""),
+        attempts,
+    )
 
 
 def verify(installer: str, methods: list[Method]) -> int:
@@ -560,7 +665,7 @@ def verify(installer: str, methods: list[Method]) -> int:
     icon = {"installed": "✅ installed", "unproven": "⚠️ not proven", "failed": "❌ failed"}
     results: list[Result] = []
     skipped: list[tuple[str, str]] = []
-    ran: dict[str, int] = {}
+    ran: dict[str, tuple[int, str, int]] = {}
     path = lookup_path()
     preexisting = {b for m in methods for b in m.binaries if shutil.which(b, path=path)}
     for m in methods:
@@ -585,8 +690,9 @@ def verify(installer: str, methods: list[Method]) -> int:
     ]
     for r in results:
         detail = f": {r.detail}" if r.detail else ""
+        retried = f" (retried {r.attempts} times)" if r.attempts > 1 else ""
         command = r.method.command.replace("|", "\\|")
-        summary.append(f"| {r.method.dep_id} | `{command}` | {icon[r.status]}{detail} |")
+        summary.append(f"| {r.method.dep_id} | `{command}` | {icon[r.status]}{detail}{retried} |")
     for dep_id, reason in skipped:
         summary.append(f"| {dep_id} | — | not tested: {reason} |")
     write_summary("\n".join(summary))
