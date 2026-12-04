@@ -130,8 +130,10 @@ jobs:
 
       # Off-chain tools are tested against Aiken's blueprint, so every on-chain tool's
       # blueprint must read the same way. See .github/scripts/blueprint_shape.py.
+      # --contracts-library (beta) leaves the shared interface on purpose: only
+      # its own MeshJS variant reads that blueprint, which its smoke test covers.
       - name: Check the blueprint matches Aiken's shape
-        if: contains(matrix.flags, '--on-chain') || contains(matrix.flags, '--fullstack')
+        if: (contains(matrix.flags, '--on-chain') || contains(matrix.flags, '--fullstack')) && !contains(matrix.flags, '--contracts-library')
         working-directory: ${{ runner.temp }}/smoke-${{ matrix.variant }}
         run: python3 "$GITHUB_WORKSPACE/.github/scripts/blueprint_shape.py" blueprint/plutus.json
 

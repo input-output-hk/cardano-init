@@ -53,6 +53,7 @@ Each tool is tested on its own and in at least one combination. The table lists 
 | Aiken + Evolution SDK | ✅ | ✅ |
 | Aiken + Lucid Evolution | ✅ | ✅ |
 | Aiken + MeshJS | ✅ | ✅ |
+| Aiken + MeshJS, with `--contracts-library` (beta) | ✅ | ✅ |
 | Aiken + PyCardano | ✅ | ✅ |
 | Aiken + Scalus | ✅ | ✅ |
 | Aiken + Tx3 | ✅ |  |

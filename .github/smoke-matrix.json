@@ -3,6 +3,7 @@
     { "variant": "aiken", "flags": "--on-chain aiken", "tools": ["aiken"] },
     { "variant": "meshjs", "toolchain": "node", "flags": "--off-chain meshjs", "tools": ["meshjs"] },
     { "variant": "aiken-meshjs", "toolchain": "node", "flags": "--on-chain aiken --off-chain meshjs", "tools": ["aiken", "meshjs"] },
+    { "variant": "aiken-meshjs-contracts-library", "toolchain": "node", "flags": "--contracts-library", "tools": ["aiken", "meshjs"] },
     { "variant": "lucid", "toolchain": "node", "flags": "--off-chain lucid", "tools": ["lucid"] },
     { "variant": "aiken-lucid", "toolchain": "node", "flags": "--on-chain aiken --off-chain lucid", "tools": ["aiken", "lucid"] },
     { "variant": "blaze", "toolchain": "node", "flags": "--off-chain blaze", "tools": ["blaze"] },
@@ -27,6 +28,7 @@
   ],
   "devnet": [
     { "variant": "aiken-meshjs", "flags": "--on-chain aiken --off-chain meshjs", "tools": ["aiken", "meshjs", "yaci"] },
+    { "variant": "aiken-meshjs-contracts-library", "flags": "--contracts-library", "tools": ["aiken", "meshjs", "yaci"] },
     { "variant": "aiken-lucid", "flags": "--on-chain aiken --off-chain lucid", "tools": ["aiken", "lucid", "yaci"] },
     { "variant": "aiken-blaze", "flags": "--on-chain aiken --off-chain blaze", "tools": ["aiken", "blaze", "yaci"] },
     { "variant": "aiken-evolution", "flags": "--on-chain aiken --off-chain evolution", "tools": ["aiken", "evolution", "yaci"] },
