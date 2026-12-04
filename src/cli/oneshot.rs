@@ -75,21 +75,83 @@ impl RoleFlags<'_> {
     }
 }
 
+/// The on-chain and off-chain roles `--contracts-library` locks.
+const CONTRACTS_LIBRARY_ROLES: [Role; 2] = [Role::OnChain, Role::OffChain];
+
+/// The tool `--contracts-library` requires for `role`.
+fn contracts_library_tool(role: Role, registry: &Registry) -> &str {
+    registry
+        .contracts_library_tool(role)
+        .map(|t| t.id.as_str())
+        .expect("registry declares a contracts-library tool for on-chain and off-chain")
+}
+
+/// Check that every on-chain/off-chain assignment is the tool
+/// `--contracts-library` requires.
+///
+/// # Errors
+/// [`CliError::ContractsLibraryConflict`] for the first mismatched role.
+pub fn check_contracts_library(
+    assignments: &[RoleAssignment],
+    registry: &Registry,
+) -> Result<(), CliError> {
+    for role in CONTRACTS_LIBRARY_ROLES {
+        let required = contracts_library_tool(role, registry);
+        if let Some(a) = assignments
+            .iter()
+            .find(|a| a.role == role && a.tool_id != required)
+        {
+            return Err(CliError::ContractsLibraryConflict {
+                role: role.as_kebab().to_string(),
+                tool_id: a.tool_id.clone(),
+                required: required.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Apply `--contracts-library` to flag assignments: reject a different
+/// on-chain/off-chain tool, and fill a missing one with the required tool.
+///
+/// # Errors
+/// [`CliError::ContractsLibraryConflict`] (see [`check_contracts_library`]).
+pub fn with_contracts_library(
+    mut assignments: Vec<RoleAssignment>,
+    registry: &Registry,
+) -> Result<Vec<RoleAssignment>, CliError> {
+    check_contracts_library(&assignments, registry)?;
+    for role in CONTRACTS_LIBRARY_ROLES {
+        if !assignments.iter().any(|a| a.role == role) {
+            assignments.push(RoleAssignment {
+                role,
+                tool_id: contracts_library_tool(role, registry).to_string(),
+            });
+        }
+    }
+    Ok(assignments)
+}
+
 /// Build a `Selection` from one-shot flags.
 ///
 /// # Errors
-/// An invalid `name`, any invalid role flag (see [`RoleFlags::assignments`]), or
-/// [`CliError::NoRolesSelected`] when no role flag was given.
+/// An invalid `name`, any invalid role flag (see [`RoleFlags::assignments`]),
+/// a `--contracts-library` conflict, or [`CliError::NoRolesSelected`] when no
+/// role flag was given.
 pub fn build_selection(
     name: &str,
     roles: &RoleFlags<'_>,
     nix: bool,
     spec: bool,
+    contracts_library: bool,
     registry: &Registry,
 ) -> Result<Selection, CliError> {
     validate_project_name(name)?;
 
-    let assignments = roles.assignments(registry)?;
+    let mut assignments = roles.assignments(registry)?;
+    if contracts_library {
+        assignments = with_contracts_library(assignments, registry)?;
+    }
     if assignments.is_empty() {
         return Err(CliError::NoRolesSelected);
     }
@@ -101,6 +163,7 @@ pub fn build_selection(
         network: Network::Preview,
         nix,
         spec,
+        contracts_library,
     })
 }
 
@@ -186,7 +249,73 @@ mod tests {
     }
 
     fn build(name: &str, roles: &RoleFlags<'_>) -> Result<Selection, CliError> {
-        build_selection(name, roles, false, true, &registry())
+        build_selection(name, roles, false, true, false, &registry())
+    }
+
+    fn build_cl(roles: &RoleFlags<'_>) -> Result<Selection, CliError> {
+        build_selection("cl", roles, false, true, true, &registry())
+    }
+
+    fn tool_for(sel: &Selection, role: Role) -> Option<&str> {
+        sel.assignments
+            .iter()
+            .find(|a| a.role == role)
+            .map(|a| a.tool_id.as_str())
+    }
+
+    #[test]
+    fn contracts_library_fills_on_and_off_chain() {
+        let sel = build_cl(&RoleFlags::default()).unwrap();
+        assert!(sel.contracts_library);
+        assert_eq!(tool_for(&sel, Role::OnChain), Some("aiken"));
+        assert_eq!(tool_for(&sel, Role::OffChain), Some("meshjs"));
+        assert_eq!(sel.assignments.len(), 2);
+    }
+
+    #[test]
+    fn contracts_library_keeps_matching_flags_and_other_roles() {
+        let roles = RoleFlags {
+            off_chain: Some("meshjs"),
+            devnet: Some("yaci"),
+            ..RoleFlags::default()
+        };
+        let sel = build_cl(&roles).unwrap();
+        assert_eq!(tool_for(&sel, Role::OnChain), Some("aiken"));
+        assert_eq!(tool_for(&sel, Role::OffChain), Some("meshjs"));
+        assert_eq!(tool_for(&sel, Role::Devnet), Some("yaci"));
+        assert_eq!(sel.assignments.len(), 3);
+    }
+
+    #[test]
+    fn contracts_library_rejects_other_off_chain() {
+        let roles = RoleFlags {
+            off_chain: Some("lucid"),
+            ..RoleFlags::default()
+        };
+        match build_cl(&roles) {
+            Err(CliError::ContractsLibraryConflict {
+                role,
+                tool_id,
+                required,
+            }) => {
+                assert_eq!(role, "off-chain");
+                assert_eq!(tool_id, "lucid");
+                assert_eq!(required, "meshjs");
+            }
+            other => panic!("expected ContractsLibraryConflict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn contracts_library_rejects_fullstack() {
+        let roles = RoleFlags {
+            fullstack: Some("scalus"),
+            ..RoleFlags::default()
+        };
+        assert!(matches!(
+            build_cl(&roles),
+            Err(CliError::ContractsLibraryConflict { .. })
+        ));
     }
 
     #[test]
@@ -211,7 +340,7 @@ mod tests {
             devnet: Some("yaci"),
             ..RoleFlags::default()
         };
-        let sel = build_selection("test-proj", &roles, true, true, &registry()).unwrap();
+        let sel = build_selection("test-proj", &roles, true, true, false, &registry()).unwrap();
 
         assert_eq!(sel.assignments.len(), 3);
         assert!(sel.nix);

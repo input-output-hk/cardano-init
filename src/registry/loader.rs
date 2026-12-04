@@ -347,6 +347,16 @@ impl Registry {
         &self.tools
     }
 
+    /// The tool `--contracts-library` forces for `role`: the one whose role
+    /// config declares a `contracts_library` template.
+    pub fn contracts_library_tool(&self, role: Role) -> Option<&ToolDef> {
+        self.tools_for_role(role).into_iter().find(|t| {
+            t.roles
+                .get(&role)
+                .is_some_and(|cfg| cfg.contracts_library.is_some())
+        })
+    }
+
     /// Re-park a tool on another era, for tests of mixed-era selections (the
     /// shipped registry has a single era).
     #[cfg(test)]
@@ -678,16 +688,44 @@ mod tests {
     }
 
     #[test]
+    fn contracts_library_variant_is_aiken_and_meshjs_only() {
+        let reg = registry();
+        let declaring: Vec<(&str, Role)> = reg
+            .all_tools()
+            .iter()
+            .flat_map(|t| {
+                t.roles
+                    .iter()
+                    .filter(|(_, cfg)| cfg.contracts_library.is_some())
+                    .map(move |(role, _)| (t.id.as_str(), *role))
+            })
+            .collect();
+        assert_eq!(declaring.len(), 2, "{declaring:?}");
+        assert_eq!(
+            reg.contracts_library_tool(Role::OnChain).unwrap().id,
+            "aiken"
+        );
+        assert_eq!(
+            reg.contracts_library_tool(Role::OffChain).unwrap().id,
+            "meshjs"
+        );
+    }
+
+    #[test]
     fn aiken_pin_matches_template_compiler_pin() {
-        let template = include_str!("../../templates/aiken/on-chain/aiken.toml.jinja");
-        let pin = template
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("compiler = "))
-            .expect("aiken.toml pins a compiler")
-            .trim_matches('"');
         let registry = registry();
         let aiken = &registry.get("aiken").unwrap().system_deps;
         let dep = aiken.iter().find(|d| d.id == "aiken").unwrap();
-        assert_eq!(dep.version, VersionReq::parse(pin));
+        for template in [
+            include_str!("../../templates/aiken/on-chain/aiken.toml.jinja"),
+            include_str!("../../templates/aiken/on-chain-contracts-library/aiken.toml.jinja"),
+        ] {
+            let pin = template
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("compiler = "))
+                .expect("aiken.toml pins a compiler")
+                .trim_matches('"');
+            assert_eq!(dep.version, VersionReq::parse(pin));
+        }
     }
 }

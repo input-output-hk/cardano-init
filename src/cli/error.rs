@@ -115,6 +115,19 @@ pub enum CliError {
     )]
     FullstackConflict,
 
+    #[error("a --contracts-library project needs {required} as its {role} tool, not '{tool_id}'")]
+    #[diagnostic(
+        code(cardano_init::contracts_library_conflict),
+        help(
+            "the contracts-library (beta) blueprint is not the shared gift-card interface, so only {required} supports it.\nWhen scaffolding, drop --{role} or --fullstack '{tool_id}' (--contracts-library fills the role in)."
+        )
+    )]
+    ContractsLibraryConflict {
+        role: String,
+        tool_id: String,
+        required: String,
+    },
+
     // Boxed to keep `CliError` small.
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -299,6 +312,7 @@ impl CliError {
             | CliError::EraMismatch { .. }
             | CliError::FullstackUnsupported { .. }
             | CliError::FullstackConflict
+            | CliError::ContractsLibraryConflict { .. }
             | CliError::IncompatibleTools(_)
             | CliError::InvalidProjectName { .. }
             | CliError::NameRequired
@@ -331,6 +345,7 @@ impl CliError {
             CliError::EraMismatch { .. } => "era_mismatch",
             CliError::FullstackUnsupported { .. } => "fullstack_unsupported",
             CliError::FullstackConflict => "fullstack_conflict",
+            CliError::ContractsLibraryConflict { .. } => "contracts_library_conflict",
             CliError::IncompatibleTools(_) => "incompatible_tools",
             CliError::InvalidProjectName { .. } => "invalid_project_name",
             CliError::NameRequired => "name_required",
@@ -369,6 +384,11 @@ impl CliError {
                 tool_id,
                 valid_tools,
             } => json!({ "tool_id": tool_id, "valid_tools": valid_tools }),
+            CliError::ContractsLibraryConflict {
+                role,
+                tool_id,
+                required,
+            } => json!({ "role": role, "tool_id": tool_id, "required": required }),
             CliError::InvalidProjectName { name, reason } => {
                 json!({ "name": name, "reason": reason })
             }

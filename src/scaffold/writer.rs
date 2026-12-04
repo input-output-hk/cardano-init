@@ -141,6 +141,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 

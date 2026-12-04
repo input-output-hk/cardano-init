@@ -233,6 +233,11 @@ pub struct InitArgs {
     #[arg(long, short = 'e', visible_alias = "experimental")]
     pub allow_experimental: bool,
 
+    /// (Beta) Wire in the contracts-library: a gift card paused through its
+    /// Settings protocol. Forces aiken (on-chain) and meshjs (off-chain)
+    #[arg(long)]
+    pub contracts_library: bool,
+
     /// Show what would be generated without writing to disk
     #[arg(long, visible_alias = "dryrun")]
     pub dry_run: bool,

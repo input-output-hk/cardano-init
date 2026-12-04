@@ -176,6 +176,25 @@ fn print_experimental_warning(selection: &Selection, registry: &Registry) {
     );
 }
 
+/// Warn that `--contracts-library` scaffolds a beta template (the flag is the
+/// opt-in).
+pub fn print_contracts_library_warning() {
+    println!();
+    println!(
+        "  {} {}",
+        theme::warn_mark(),
+        theme::warn_strong("Beta: contracts-library"),
+    );
+    for line in [
+        "The contracts-library is a pre-release (v0.x) and not audited: its",
+        "behavior and script hashes may change between versions. Its gift card",
+        "is gated by the Settings protocol, so on-chain is Aiken and off-chain",
+        "is MeshJS (other off-chain tools can't read this blueprint).",
+    ] {
+        println!("    {}", theme::warn(line));
+    }
+}
+
 /// Warn that an incompatible off-chain ↔ provider pairing is being scaffolded
 /// anyway (`--ignore-warning`).
 pub fn print_incompatibility_warning(inc: &Incompatibility) {
@@ -243,6 +262,7 @@ pub fn print_era_mismatch_warning(
 const NETWORK_LABEL: &str = "network";
 const NIX_LABEL: &str = "nix";
 const SPEC_LABEL: &str = "spec";
+const TEMPLATE_LABEL: &str = "template";
 
 /// The aligned `role  tool · lang` rows (then `network`, `nix` if set, and
 /// `spec`) of the selection panel, shared by the summary and the success panel.
@@ -253,6 +273,7 @@ fn summary_rows(selection: &Selection, registry: &Registry) -> Vec<String> {
         .iter()
         .map(|c| c.kebab.len())
         .chain([NETWORK_LABEL.len(), NIX_LABEL.len(), SPEC_LABEL.len()])
+        .chain(selection.contracts_library.then_some(TEMPLATE_LABEL.len()))
         .max()
         .unwrap_or(0);
     let name_w = comps
@@ -302,6 +323,13 @@ fn summary_rows(selection: &Selection, registry: &Registry) -> Vec<String> {
         theme::dim("no").to_string()
     };
     rows.push(format!("{SPEC_LABEL:<label_w$}  {spec}"));
+    if selection.contracts_library {
+        rows.push(format!(
+            "{TEMPLATE_LABEL:<label_w$}  {}{}",
+            theme::accent("contracts-library"),
+            theme::warn(" [beta]")
+        ));
+    }
     rows
 }
 
@@ -370,6 +398,7 @@ fn selection_json(
         "network": selection.network.to_string(),
         "nix": selection.nix,
         "spec": selection.spec,
+        "contracts_library": selection.contracts_library,
         "components": components_json(selection, registry),
     });
     if let (Some(data), serde_json::Value::Object(extra)) = (data.as_object_mut(), extra) {
@@ -527,6 +556,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 

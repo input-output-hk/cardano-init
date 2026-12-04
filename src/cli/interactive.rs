@@ -29,12 +29,20 @@ pub fn run_interactive(
     allow_experimental: bool,
     ignore_warning: bool,
     allow_mismatch_eras: bool,
+    contracts_library: bool,
 ) -> Result<Selection, CliError> {
     let theme = WizardTheme::default();
 
     output::print_welcome();
 
-    let mut assignments = select_tools(&theme, registry, ignore_warning)?;
+    // `--contracts-library` fixes on-chain and off-chain
+    let preset = if contracts_library {
+        output::print_contracts_library_warning();
+        super::oneshot::with_contracts_library(Vec::new(), registry)?
+    } else {
+        Vec::new()
+    };
+    let mut assignments = select_tools(&theme, registry, ignore_warning, preset)?;
     if assignments.is_empty() {
         return Err(CliError::NoRolesSelected);
     }
@@ -64,6 +72,7 @@ pub fn run_interactive(
         network: Network::Preview,
         nix,
         spec,
+        contracts_library,
     };
 
     output::print_summary(&selection, registry);
@@ -81,17 +90,19 @@ pub fn run_interactive(
 
 /// Prompt a tool for every role in canonical order; skipping a role is a valid
 /// answer. Picking the same fullstack-capable tool for on-chain and off-chain
-/// collapses into `protocol/` downstream (tech spec §3.4).
+/// collapses into `protocol/` downstream (tech spec §3.4). Roles already in
+/// `preset` are not asked.
 fn select_tools(
     theme: &WizardTheme,
     registry: &Registry,
     ignore_warning: bool,
+    preset: Vec<RoleAssignment>,
 ) -> Result<Vec<RoleAssignment>, CliError> {
-    let mut assignments = Vec::new();
+    let mut assignments = preset;
 
     for &role in Role::ALL {
         let tools = registry.tools_for_role(role);
-        if tools.is_empty() {
+        if tools.is_empty() || assignments.iter().any(|a| a.role == role) {
             continue;
         }
 

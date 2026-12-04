@@ -28,6 +28,9 @@ pub const BASE_DEP: &str = "just";
 /// escape constants (`{{BOLD + CYAN}}`).
 pub const BASE_DEP_VERSION: &str = ">=1.37";
 
+/// The Node `@contracts-library/meshjs` needs, on top of MeshJS's own floor.
+pub const CONTRACTS_LIBRARY_NODE_VERSION: &str = ">=22";
+
 /// Component id the project scan reports for the aggregated `infra/`
 /// component; its required deps are the union of all infra tools'
 /// `system_deps`.
@@ -57,9 +60,11 @@ pub struct Requirement {
 /// merge are reported as conflicts.
 ///
 /// The scan reports the aggregated infra component under [`INFRA_DRIVER_ID`];
-/// it needs the union of every infra tool's deps.
+/// it needs the union of every infra tool's deps. A `--contracts-library`
+/// project also needs [`CONTRACTS_LIBRARY_NODE_VERSION`].
 pub fn requirements<'a>(
     tool_ids: impl IntoIterator<Item = &'a str>,
+    contracts_library: bool,
     registry: &Registry,
 ) -> Vec<Requirement> {
     let mut deps: BTreeMap<String, Vec<ToolRequirement>> = BTreeMap::new();
@@ -85,6 +90,13 @@ pub fn requirements<'a>(
         for (tool, dep) in component_deps(id, registry) {
             require(&dep.id, tool, dep.version.as_ref());
         }
+    }
+    if contracts_library {
+        require(
+            "node",
+            "contracts-library",
+            VersionReq::parse(CONTRACTS_LIBRARY_NODE_VERSION).as_ref(),
+        );
     }
 
     deps.into_iter()
@@ -746,7 +758,7 @@ mod tests {
     fn requirements_dedup_sort_and_include_base_pin() {
         let registry = Registry::load().unwrap();
         // aiken → ["aiken"], meshjs → ["node"]; plus the base dep "just".
-        let required = requirements(["meshjs", "aiken", "meshjs"], &registry);
+        let required = requirements(["meshjs", "aiken", "meshjs"], false, &registry);
         let ids: Vec<&str> = required.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["aiken", "just", "node"]);
         let just = required.iter().find(|r| r.id == BASE_DEP).unwrap();
@@ -758,7 +770,7 @@ mod tests {
     #[test]
     fn requirements_for_yaci_include_its_cli_pin() {
         let registry = Registry::load().unwrap();
-        let required = requirements(["yaci"], &registry);
+        let required = requirements(["yaci"], false, &registry);
         let yaci = required.iter().find(|r| r.id == "yaci-devkit").unwrap();
         assert_eq!(yaci.version, VersionReq::parse("0.12"));
         assert!(required.iter().any(|r| r.id == "node"));
@@ -780,11 +792,21 @@ mod tests {
 
     fn required_version(tools: &[&str], dep: &str) -> Option<VersionReq> {
         let registry = Registry::load().unwrap();
-        requirements(tools.iter().copied(), &registry)
+        requirements(tools.iter().copied(), false, &registry)
             .into_iter()
             .find(|r| r.id == dep)
             .unwrap_or_else(|| panic!("{tools:?} should require {dep}"))
             .version
+    }
+
+    #[test]
+    fn contracts_library_raises_the_node_floor() {
+        let registry = Registry::load().unwrap();
+        let node = requirements(["aiken", "meshjs"], true, &registry)
+            .into_iter()
+            .find(|r| r.id == "node")
+            .unwrap();
+        assert_eq!(node.version, VersionReq::parse(">=22"));
     }
 
     #[test]
@@ -910,7 +932,7 @@ mod tests {
     #[test]
     fn requirements_resolve_infra_driver_to_union() {
         let registry = Registry::load().unwrap();
-        let required = requirements([INFRA_DRIVER_ID], &registry);
+        let required = requirements([INFRA_DRIVER_ID], false, &registry);
         let ids: Vec<&str> = required.iter().map(|r| r.id.as_str()).collect();
         assert!(ids.contains(&"just"));
         assert!(ids.contains(&"docker"));
