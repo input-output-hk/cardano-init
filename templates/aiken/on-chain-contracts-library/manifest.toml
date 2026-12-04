@@ -1,0 +1,22 @@
+[manifest]
+summary = "Aiken on-chain GiftCard mint + redeem validators, paused through the contracts-library Settings protocol (beta)"
+
+[[files]]
+source = "aiken.toml.jinja"
+dest = "aiken.toml"
+
+[[files]]
+source = "Justfile.jinja"
+dest = "Justfile"
+
+[[files]]
+source = "lib/helpers.ak"
+dest = "lib/helpers.ak"
+
+[[files]]
+source = "lib/protocol_settings.ak"
+dest = "lib/protocol_settings.ak"
+
+[[files]]
+source = "validators/giftcard.ak"
+dest = "validators/giftcard.ak"

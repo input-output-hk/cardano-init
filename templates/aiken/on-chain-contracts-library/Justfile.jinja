@@ -1,0 +1,13 @@
+# On-chain component (Aiken + contracts-library, beta)
+# Part of {{ project_name }}
+
+build:
+    @aiken build
+    @cp -f plutus.json ../{{ blueprint_path }}
+
+test:
+    @aiken check
+
+clean:
+    @rm -rf build/
+    @rm -f plutus.json
