@@ -447,6 +447,7 @@ pub fn reconstruct(root: &Path, registry: &Registry) -> Reconstructed {
             network,
             nix: root.join("flake.nix").is_file(),
             spec: root.join("spec").is_dir(),
+            contracts_library: is_contracts_library(root),
         },
         unrecognized: scan.unrecognized,
         low_confidence,
@@ -498,6 +499,21 @@ fn tool_for_package(pkg: &str, registry: &Registry) -> Option<String> {
                 .is_some_and(|i| i.cardano_up_package == pkg)
         })
         .map(|t| t.id.clone())
+}
+
+/// Whether the project was generated with `--contracts-library`: its on-chain
+/// or off-chain component depends on the contracts-library packages.
+pub fn is_contracts_library(root: &Path) -> bool {
+    let contains = |rel: &str, needle: &str| {
+        std::fs::read_to_string(root.join(rel)).is_ok_and(|text| text.contains(needle))
+    };
+    contains(
+        &format!("{}/aiken.toml", contract::DIR_ON_CHAIN),
+        contract::CONTRACTS_LIBRARY_AIKEN_MARKER,
+    ) || contains(
+        &format!("{}/package.json", contract::DIR_OFF_CHAIN),
+        contract::CONTRACTS_LIBRARY_MESHJS_MARKER,
+    )
 }
 
 /// Read `CARDANO_NETWORK` from the project's `.env`, if present and valid.
@@ -920,6 +936,7 @@ mod tests {
             network,
             nix,
             spec: true,
+            contracts_library: false,
         };
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join(&sel.project_name);
@@ -935,6 +952,30 @@ mod tests {
         got.sort_by_key(&key);
         want.sort_by_key(&key);
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn reconstruct_keeps_contracts_library() {
+        let reg = registry();
+        let sel = Selection {
+            project_name: "cl-protocol".to_string(),
+            assignments: vec![a(Role::OnChain, "aiken"), a(Role::OffChain, "meshjs")],
+            network: Network::Preview,
+            nix: false,
+            spec: true,
+            contracts_library: true,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(&sel.project_name);
+        crate::scaffold::scaffold(&sel, &reg, &root).unwrap();
+        assert!(reconstruct(&root, &reg).selection.contracts_library);
+
+        let plain = roundtrip(
+            vec![a(Role::OnChain, "aiken"), a(Role::OffChain, "meshjs")],
+            Network::Preview,
+            false,
+        );
+        assert!(!plain.selection.contracts_library);
     }
 
     #[test]
@@ -1005,6 +1046,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: false,
+            contracts_library: false,
         };
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join(&sel.project_name);

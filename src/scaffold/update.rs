@@ -52,12 +52,18 @@ pub fn apply(old: &Selection, mutation: &Mutation) -> Selection {
             assignments.retain(|a| !(a.role == Role::Infrastructure && a.tool_id == *tool_id));
         }
     }
+    // The variant lives in the on-chain/off-chain components; it ends with them.
+    let contracts_library = old.contracts_library
+        && assignments
+            .iter()
+            .any(|a| matches!(a.role, Role::OnChain | Role::OffChain));
     Selection {
         project_name: old.project_name.clone(),
         assignments,
         network: old.network,
         nix: old.nix,
         spec: old.spec,
+        contracts_library,
     }
 }
 
@@ -248,6 +254,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 
@@ -283,6 +290,16 @@ mod tests {
                 .iter()
                 .any(|f| f.dest.to_str() == Some("Justfile"))
         );
+    }
+
+    #[test]
+    fn contracts_library_ends_with_its_components() {
+        let mut old = sel(vec![a(Role::OnChain, "aiken"), a(Role::OffChain, "meshjs")]);
+        old.contracts_library = true;
+        let without_off = apply(&old, &Mutation::Remove(Role::OffChain));
+        assert!(without_off.contracts_library);
+        let without_both = apply(&without_off, &Mutation::Remove(Role::OnChain));
+        assert!(!without_both.contracts_library);
     }
 
     #[test]

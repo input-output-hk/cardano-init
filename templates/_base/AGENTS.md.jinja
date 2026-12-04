@@ -143,6 +143,10 @@ Specification & verification. `just verify` runs the checks; it is part of the a
 ## The worked example
 
 Every generated project ships the **same** worked example — a **gift card**: a one-shot minting policy that mints a unique token gated by a specific UTxO, plus a `redeem` validator that releases a locked gift when the token is burned. On- and off-chain sides share the same parameter ABI through the blueprint, which is why the project builds and its tests pass out of the box. Use it as the template for real logic; replace it, don't accrete around it.{% if spec %} Its human-readable specification, when present, is under [`spec/`](spec/).{% endif %}
+{%- if contracts_library %}
+
+This project was generated with `--contracts-library` (**beta**): the `redeem` validator also reads a Settings UTxO from the [contracts-library](https://github.com/input-output-hk/contracts-library) as a reference input and refuses to release a gift card while its `pause_protocol` flag is `True`. On-chain it uses the `input-output-hk/contracts-library-aiken` package; off-chain it drives Settings through `@contracts-library/meshjs` (`just settings-init`, `just pause`, `just unpause` in `{{ off_chain.dir if has_off_chain else "off-chain" }}/`). Its blueprint is **not** the shared gift-card interface, so only MeshJS can be the off-chain tool. The library is pre-release and not audited; pin its versions and expect breaking changes between v0.x releases.
+{%- endif %}
 
 ## Cardano knowledge: use cardano-dev-skills
 

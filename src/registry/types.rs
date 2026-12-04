@@ -210,6 +210,10 @@ pub struct CompatConfig {
 pub struct RoleConfig {
     /// Path under `templates/` for this tool-role combination.
     pub template: String,
+    /// Template used instead of `template` under `--contracts-library`. The
+    /// tool declaring it is the one the flag forces for this role.
+    #[serde(default)]
+    pub contracts_library: Option<String>,
 }
 
 /// Maps a `cardano-up context env` output var (`from`, e.g. `KUPO_URL`) to the
@@ -328,6 +332,9 @@ pub struct Selection {
     pub nix: bool,
     /// Generate the `spec/` folder (on by default; `--no-spec` turns it off).
     pub spec: bool,
+    /// Beta: on-chain/off-chain use the contracts-library template variants
+    /// (gift card gated by the Settings protocol). Off the shared gift-card ABI.
+    pub contracts_library: bool,
 }
 
 #[cfg(test)]

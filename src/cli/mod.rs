@@ -33,6 +33,7 @@ Examples:
   cardano-init --name my-app --on-chain aiken         # one-shot, single role
   cardano-init --name my-app --on-chain aiken --off-chain meshjs --nix
   cardano-init -n my-app -p scalus -d yaci            # short flags
+  cardano-init -n my-app --contracts-library -d yaci  # beta: aiken + meshjs + Settings
 ";
 
 /// Main CLI entry point: parse args, dispatch, and present the result (or the
@@ -117,8 +118,11 @@ fn run_doctor(registry: &Registry, json: bool, links: bool) -> Result<bool, CliE
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let scan = probe::scan_project(&cwd, registry);
 
-    let required =
-        doctor::requirements(scan.components.iter().map(|c| c.tool_id.as_str()), registry);
+    let required = doctor::requirements(
+        scan.components.iter().map(|c| c.tool_id.as_str()),
+        probe::is_contracts_library(&cwd),
+        registry,
+    );
     let (env, report, tooling) = with_spinner("Probing environment…", json, || {
         let env = probe::detect_environment(&catalog, &required);
         let report = doctor::resolve_all(&required, &catalog, &env);
@@ -227,8 +231,20 @@ fn run_init(args: &InitArgs, registry: &Registry, json: bool) -> Result<(), CliE
         return Err(CliError::FullstackConflict);
     }
 
+    // Interactive mode prints it after its welcome banner.
+    if args.contracts_library && args.name.is_some() && !json {
+        output::print_contracts_library_warning();
+    }
+
     let selection = if let Some(name) = &args.name {
-        let selection = oneshot::build_selection(name, &roles, args.nix, !args.no_spec, registry)?;
+        let selection = oneshot::build_selection(
+            name,
+            &roles,
+            args.nix,
+            !args.no_spec,
+            args.contracts_library,
+            registry,
+        )?;
         // Interactive mode asks instead; non-interactive can only refuse.
         if !args.allow_experimental {
             experimental_gate(&selection, registry)?;
@@ -241,6 +257,7 @@ fn run_init(args: &InitArgs, registry: &Registry, json: bool) -> Result<(), CliE
             args.allow_experimental,
             args.ignore_warning,
             args.allow_mismatch_eras,
+            args.contracts_library,
         )?
     };
 
@@ -290,6 +307,7 @@ fn resolve_selection_deps(
     let catalog = DepCatalog::load()?;
     let required = doctor::requirements(
         selection.assignments.iter().map(|a| a.tool_id.as_str()),
+        selection.contracts_library,
         registry,
     );
     let env = probe::detect_environment(&catalog, &required);
@@ -317,7 +335,8 @@ mod tests {
             on_chain: Some("bogus"),
             ..RoleFlags::default()
         };
-        let err = oneshot::build_selection("demo", &roles, false, true, &registry).unwrap_err();
+        let err =
+            oneshot::build_selection("demo", &roles, false, true, false, &registry).unwrap_err();
 
         assert_eq!(err.code(), "unknown_tool");
         let ctx = err.context();
@@ -337,7 +356,8 @@ mod tests {
             off_chain: Some("aiken"),
             ..RoleFlags::default()
         };
-        let err = oneshot::build_selection("demo", &roles, false, true, &registry).unwrap_err();
+        let err =
+            oneshot::build_selection("demo", &roles, false, true, false, &registry).unwrap_err();
         assert_eq!(err.code(), "tool_role_mismatch");
         assert_eq!(
             err.context()["valid_roles"],
@@ -488,6 +508,36 @@ mod tests {
         let registry = Registry::load().unwrap();
         let res = run_init(&tx3_devnet_args("yaci", true), &registry, true);
         assert!(res.is_ok(), "expected Ok, got {res:?}");
+    }
+
+    #[test]
+    fn contracts_library_conflict_code_and_context() {
+        let registry = Registry::load().unwrap();
+        let args = InitArgs {
+            name: Some("cl-demo".to_string()),
+            off_chain: Some("lucid".to_string()),
+            contracts_library: true,
+            dry_run: true,
+            ..InitArgs::default()
+        };
+        let err = run_init(&args, &registry, true).unwrap_err();
+        assert_eq!(err.code(), "contracts_library_conflict");
+        assert_eq!(err.exit_code(), 2);
+        let ctx = err.context();
+        assert_eq!(ctx["tool_id"], "lucid");
+        assert_eq!(ctx["required"], "meshjs");
+    }
+
+    #[test]
+    fn contracts_library_alone_scaffolds_aiken_meshjs() {
+        let registry = Registry::load().unwrap();
+        let args = InitArgs {
+            name: Some("cl-demo".to_string()),
+            contracts_library: true,
+            dry_run: true,
+            ..InitArgs::default()
+        };
+        assert!(run_init(&args, &registry, true).is_ok());
     }
 
     #[test]

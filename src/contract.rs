@@ -15,6 +15,12 @@ pub const DIR_FORMAL_METHODS: &str = "formal-methods";
 /// (its `build` writes [`BLUEPRINT_PATH`]).
 pub const DIR_PROTOCOL: &str = "protocol";
 
+/// Markers of a `--contracts-library` project: the Aiken package its on-chain
+/// `aiken.toml` depends on, and the npm package its off-chain `package.json`
+/// depends on. `add`/`remove` read them to keep the variant.
+pub const CONTRACTS_LIBRARY_AIKEN_MARKER: &str = "contracts-library-aiken";
+pub const CONTRACTS_LIBRARY_MESHJS_MARKER: &str = "@contracts-library/meshjs";
+
 // Standard `.env` variables. Whichever component provisions an endpoint writes
 // its variable; consumers read it and degrade gracefully when it is blank.
 pub const ENV_INDEXER_URL: &str = "INDEXER_URL";

@@ -21,6 +21,9 @@ detect = [{ file = "package.json", contains = "@meshsdk" }]
 
 [roles.off-chain]
 template = "meshjs/off-chain"
+# Beta (`--contracts-library`): drives the Settings protocol through
+# @contracts-library/meshjs.
+contracts_library = "meshjs/off-chain-contracts-library"
 
 # MeshJS ships Blockfrost (→ Yaci Store), UTxORPC (→ Dolos), and Ogmios
 # providers, so it can consume any of those seams.

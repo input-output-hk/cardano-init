@@ -114,6 +114,9 @@ pub struct TemplateContext {
     pub spec: bool,
     /// Whether the worked example `spec/giftcard.md` is generated.
     pub spec_example: bool,
+    /// Beta `--contracts-library`: the gift card is gated by the Settings
+    /// protocol (pause flag).
+    pub contracts_library: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +214,7 @@ pub fn build_context(
 
         spec: selection.spec,
         spec_example: selection.spec && planner::spec_example_present(selection),
+        contracts_library: selection.contracts_library,
     })
 }
 
@@ -281,6 +285,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 
