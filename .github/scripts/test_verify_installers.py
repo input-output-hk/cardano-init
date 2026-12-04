@@ -51,6 +51,10 @@ class IsTransientTest(unittest.TestCase):
             "Could not resolve host: github.com",
             "429 Too Many Requests",
             "gpg: keyserver receive failed: Connection reset by peer",
+            (
+                "API rate limit exceeded for 128.203.197.218. (But here's the "
+                "good news: Authenticated requests get a higher rate limit.)"
+            ),
         ):
             with self.subTest(output=output):
                 self.assertTrue(vi.is_transient(1, output))

@@ -134,6 +134,12 @@ TRANSIENT_MARKERS = (
     "cannot download",
     "gpg: keyserver receive failed",
     "temporary error",
+    # GitHub's unauthenticated API limit is the failure the weekly run actually
+    # hits on shared runner IPs: "API rate limit exceeded for 128.203.197.218"
+    "api rate limit exceeded",
+    "rate limit exceeded",
+    "secondary rate limit",
+    "authenticated requests get a higher rate limit",
 )
 
 
