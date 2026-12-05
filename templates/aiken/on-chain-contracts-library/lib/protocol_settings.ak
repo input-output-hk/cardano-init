@@ -2,6 +2,18 @@ use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{Transaction}
 use contracts_library/settings/utils.{get_settings_datum}
 
+// This module only *reads* the Settings UTxO. The Settings validator itself is
+// not compiled here and is not in blueprint/plutus.json: it ships precompiled in
+// the `@contracts-library/meshjs` npm package, which the off-chain component
+// uses to deploy and update it (from the project root):
+//
+//   just -f off-chain/Justfile settings-init   # launch it (pause_protocol = false)
+//   just -f off-chain/Justfile pause           # set pause_protocol = true
+//   just -f off-chain/Justfile unpause         # set pause_protocol = false
+//
+// The gift card is bound to that deployment's settings NFT through the
+// `redeem` validator's parameters.
+
 /// The protocol-wide settings stored in the contracts-library Settings UTxO
 /// (its datum's `current` field). A single-field record encodes as
 /// `Constr(0, [_])`, the shape the library's `settings_typed` validator accepts.
