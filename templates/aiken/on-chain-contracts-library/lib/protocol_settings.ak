@@ -16,7 +16,10 @@ use contracts_library/settings/utils.{get_settings_datum}
 
 /// The protocol-wide settings stored in the contracts-library Settings UTxO
 /// (its datum's `current` field). A single-field record encodes as
-/// `Constr(0, [_])`, the shape the library's `settings_typed` validator accepts.
+/// `Constr(0, [_])`, the shape the library's `settings_typed` validator
+/// requires (the variant this project deploys). To hold more settings, wrap
+/// them in that single field (e.g. `ProtocolSettings { params: Params }`), or
+/// build your own Settings validator with contracts-library-aiken.
 pub type ProtocolSettings {
   pause_protocol: Bool,
 }
