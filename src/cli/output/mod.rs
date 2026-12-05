@@ -188,8 +188,10 @@ pub fn print_contracts_library_warning() {
     for line in [
         "The contracts-library is a pre-release (v0.x) and not audited: its",
         "behavior and script hashes may change between versions. Its gift card",
-        "is gated by the Settings protocol, so on-chain is Aiken and off-chain",
-        "is MeshJS (other off-chain tools can't read this blueprint).",
+        "is gated by the Settings protocol. On-chain is Aiken and off-chain is",
+        "MeshJS, which ships ready-made transaction builders for it. Other",
+        "off-chain tools can use the same blueprint, but you'd write those",
+        "transactions yourself.",
     ] {
         println!("    {}", theme::warn(line));
     }
