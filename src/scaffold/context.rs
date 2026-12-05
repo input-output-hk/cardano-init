@@ -47,11 +47,33 @@ impl RoleContext {
         Self {
             tool_id: tool.id.clone(),
             tool_name: tool.name.clone(),
-            language: tool.languages.first().cloned().unwrap_or_default(),
+            language: tool
+                .languages
+                .first()
+                .map(|id| language_display_name(id))
+                .unwrap_or_default(),
             dir: dir.to_string(),
             website: tool.website.clone(),
         }
     }
+}
+
+/// How a registry language id reads in prose (`typescript` → `TypeScript`).
+/// Unknown ids pass through unchanged.
+fn language_display_name(id: &str) -> String {
+    match id {
+        "aiken" => "Aiken",
+        "go" => "Go",
+        "haskell" => "Haskell",
+        "pebble" => "Pebble",
+        "python" => "Python",
+        "rust" => "Rust",
+        "scala" => "Scala",
+        "tx3" => "Tx3",
+        "typescript" => "TypeScript",
+        other => other,
+    }
+    .to_string()
 }
 
 /// One selected infrastructure provider. All providers share the single
@@ -326,7 +348,7 @@ mod tests {
         let fs = ctx.fullstack.as_ref().expect("fullstack context");
         assert_eq!(fs.tool_id, "scalus");
         assert_eq!(fs.dir, "protocol");
-        assert_eq!(fs.language, "scala");
+        assert_eq!(fs.language, "Scala");
         // Protocol is a blueprint producer/consumer, so the dir is present.
         assert!(ctx.has_blueprint);
     }

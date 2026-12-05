@@ -31,6 +31,10 @@ import {
   type SettingsRef,
 } from "./contract.js";
 
+// Version note: @contracts-library/meshjs (package.json) ships the Settings
+// validator that the on-chain code reads through contracts-library-aiken
+// (../on-chain/aiken.toml). Bump the two together.
+//
 // The protocol's Settings instance, driven through @contracts-library/meshjs
 // (beta). It holds one value, `{ pause_protocol: Bool }`, that the gift card's
 // `redeem` validator reads. Changing it takes two transactions: `propose` writes
