@@ -12,7 +12,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings, signAndSubmit } from "./settings.js";
+import { launchSettings } from "./settings.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -107,13 +107,15 @@ async function settingsInit(applyDelay: number): Promise<void> {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
-  const { unsignedTx, deployment } = await launchSettings({
+  const { built, deployment } = await launchSettings({
     provider,
     wallet,
     network: await resolveNetwork(env, provider),
     applyDelay,
   });
-  const txHash = await signAndSubmit(wallet, unsignedTx);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, address);
   saveDeployment(deployment);
 
@@ -139,7 +141,9 @@ async function setPaused(paused: boolean): Promise<void> {
     console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
-    const proposeTx = await settings.signAndSubmit(proposal.unsignedTx);
+    await proposal.built.sign();
+    await proposal.built.submit();
+    const proposeTx = proposal.built.txHash;
     console.log(`Proposed pause_protocol = ${paused}.`);
     console.log(`  tx: ${proposeTx}`);
     await waitForTx(provider, proposeTx, address);
@@ -149,7 +153,10 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
   await waitUntil(provider, applyAfter);
 
-  const applyTx = await settings.signAndSubmit(await settings.apply());
+  const apply = await settings.apply();
+  await apply.sign();
+  await apply.submit();
+  const applyTx = apply.txHash;
   await waitForTx(provider, applyTx, address);
   console.log(`Applied: pause_protocol = ${paused}.`);
   console.log(`  tx: ${applyTx}`);

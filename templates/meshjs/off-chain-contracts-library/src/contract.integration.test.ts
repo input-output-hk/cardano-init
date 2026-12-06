@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
-import { launchSettings, ProtocolSettings, signAndSubmit } from "./settings.js";
+import type { BuiltTx } from "@meshsdk/core";
+
+import { launchSettings, ProtocolSettings } from "./settings.js";
 
 // End-to-end integration test against a real local devnet (Yaci DevKit):
 // launch a Settings instance, lock a gift card, pause the protocol (redeeming
@@ -45,6 +47,13 @@ if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Sign a built transaction with its payer and submit it. Returns the tx hash. */
+async function signAndSubmit(built: BuiltTx): Promise<string> {
+  await built.sign();
+  await built.submit();
+  return built.txHash;
+}
 
 /** Poll `fn` until `ok(result)` or we run out of tries. */
 async function poll<T>(
@@ -102,7 +111,7 @@ async function poll<T>(
 
     // Launch the Settings instance, unpaused.
     const launch = await launchSettings({ ...settingsInput, applyDelay: 0 });
-    await waitForTx(provider, await signAndSubmit(wallet, launch.unsignedTx));
+    await waitForTx(provider, await signAndSubmit(launch.built));
     const settings = new ProtocolSettings({ ...settingsInput, deployment: launch.deployment });
     expect(await settings.read()).toEqual({ paused: false, pending: null });
 
@@ -115,9 +124,9 @@ async function poll<T>(
 
     const setPaused = async (paused: boolean) => {
       const proposal = await settings.proposePaused(paused);
-      await waitForTx(provider, await settings.signAndSubmit(proposal.unsignedTx));
+      await waitForTx(provider, await signAndSubmit(proposal.built));
       await waitUntil(provider, proposal.applyAfter);
-      await waitForTx(provider, await settings.signAndSubmit(await settings.apply()));
+      await waitForTx(provider, await signAndSubmit(await settings.apply()));
       expect(await settings.read()).toEqual({ paused, pending: null });
     };
 

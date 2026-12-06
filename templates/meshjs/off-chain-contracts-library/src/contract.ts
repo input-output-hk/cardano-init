@@ -4,14 +4,12 @@ import {
   BuiltinByteString,
   BuiltTx,
   deserializeDatum,
-  IEvaluator,
   IFetcher,
   Integer,
   ISubmitter,
   List,
   mConStr0,
   mConStr1,
-  MeshTxBuilder,
   mint,
   NetworkInput,
   output,
@@ -21,6 +19,7 @@ import {
   spend,
   stringToHex,
   TxBuilder,
+  TxWallet,
   UTxO,
 } from "@meshsdk/core";
 
@@ -137,56 +136,12 @@ export function getBundledValidators(): GiftCardValidators {
 }
 
 /**
- * Minimal wallet surface the contracts need. MeshWallet (backend) satisfies
- * it, so the library is not tied to a particular wallet implementation. The
- * Settings builders of @contracts-library/meshjs take its UTxOs, collateral
- * and change address as Mesh `UTxO`s.
+ * Where the contracts read the chain and send transactions. Every Mesh
+ * provider (BlockfrostProvider, YaciProvider, ...) is both. Give a MeshWallet
+ * the same provider object: its UTxO reads are cached for 10 s, and a submit
+ * clears that cache.
  */
-export interface GiftCardWallet {
-  getUtxos(): Promise<UTxO[]>;
-  getCollateral(): Promise<UTxO[]>;
-  getChangeAddress(): Promise<string>;
-  signTx(unsignedTx: string, partialSign?: boolean): Promise<string>;
-  submitTx(tx: string): Promise<string>;
-}
-
-/**
- * Where the contracts read the chain, send transactions and, for the Settings
- * transactions, evaluate scripts. Every Mesh provider (BlockfrostProvider,
- * YaciProvider, ...) is all three. Give a MeshWallet the same provider object:
- * its UTxO reads are cached for 10 s, and a submit clears that cache.
- */
-export type GiftCardProvider = IFetcher & ISubmitter & IEvaluator;
-
-/**
- * A MeshTxBuilder for the @contracts-library/meshjs builders, which take one.
- * MeshTxBuilder is deprecated in Mesh 2 and still supported: it builds through
- * TxBuilder. Its scripts are evaluated by the provider, which knows the chain's
- * slot clock: its `network` option cannot name a devnet's, which the local
- * evaluator would need for the Settings transactions' validity ranges.
- */
-export function newTxBuilder(provider: GiftCardProvider): MeshTxBuilder {
-  return new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-    evaluator: provider,
-  });
-}
-
-/** The wallet's spendable UTxOs, change address and a collateral UTxO. */
-export async function getWalletInfoForTx(wallet: GiftCardWallet): Promise<{
-  utxos: UTxO[];
-  walletAddress: string;
-  collateral: UTxO;
-}> {
-  const utxos = await wallet.getUtxos();
-  const collateral = (await wallet.getCollateral())[0];
-  const walletAddress = await wallet.getChangeAddress();
-  if (utxos.length === 0) throw new Error("No UTxOs found in wallet");
-  if (collateral === undefined)
-    throw new Error("No collateral UTxO found in wallet");
-  return { utxos, walletAddress, collateral };
-}
+export type GiftCardProvider = IFetcher & ISubmitter;
 
 /** The UTxO holding the settings NFT, or undefined if it isn't on chain. */
 export async function findSettingsUtxo(
@@ -215,14 +170,14 @@ export type GiftCardContractInput = {
    */
   network: NetworkInput;
   /** The wallet that pays, gets the change, and signs. */
-  wallet: GiftCardWallet;
+  wallet: TxWallet;
   /** The Settings instance that can pause redemptions. */
   settings: SettingsRef;
 };
 
 export class GiftCardContract {
   private readonly provider: GiftCardProvider;
-  private readonly wallet: GiftCardWallet;
+  private readonly wallet: TxWallet;
   private readonly settings: SettingsRef;
   private readonly builder: TxBuilder;
   private readonly giftCardCompiledCode: string;

@@ -662,7 +662,7 @@ test fail_redeem_with_wrong_amount() fail {
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@contracts-library/meshjs": "0.1.0",
+    "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
     "dotenv": "^16.4.0"
   },
@@ -671,12 +671,6 @@ test fail_redeem_with_wrong_amount() fail {
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",
     "vitest": "^2.0.0"
-  },
-  "overrides": {
-    "@contracts-library/meshjs": {
-      "@meshsdk/core": "$@meshsdk/core",
-      "@meshsdk/core-cst": "$@meshsdk/core"
-    }
   }
 }
 
@@ -708,15 +702,14 @@ test fail_redeem_with_wrong_amount() fail {
 # the Settings protocol's pause flag
 # Part of snap-project
 #
-# @meshsdk/core is pinned exactly in package.json, and "overrides" gives
-# @contracts-library/meshjs (whose peer range is ^1.9.1) the same version: its
-# Settings builders take a MeshTxBuilder, which Mesh 2 still supports. Since
-# 1.9.2, MeshWallet caches the wallet's UTxOs for 10 s; a submit clears that
-# cache as long as the wallet and the contracts share one provider object and
-# Settings transactions go through the wallet (see src/node.ts and
-# signAndSubmit in src/settings.ts). Otherwise a transaction built right after
-# another one spends UTxOs that one already spent ("Unknown transaction
-# input"). Re-run the devnet integration test before bumping it.
+# @meshsdk/core is pinned exactly in package.json, within the Mesh 2 peer
+# range of @contracts-library/meshjs, whose Settings parts src/settings.ts
+# builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
+# UTxOs for 10 s; a submit clears that cache as long as the wallet and the
+# contracts share one provider object (see src/node.ts). Otherwise a
+# transaction built right after another one spends UTxOs that one already
+# spent ("Unknown transaction input"). Re-run the devnet integration test
+# before bumping either package.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet
@@ -834,14 +827,12 @@ import {
   BuiltinByteString,
   BuiltTx,
   deserializeDatum,
-  IEvaluator,
   IFetcher,
   Integer,
   ISubmitter,
   List,
   mConStr0,
   mConStr1,
-  MeshTxBuilder,
   mint,
   NetworkInput,
   output,
@@ -851,6 +842,7 @@ import {
   spend,
   stringToHex,
   TxBuilder,
+  TxWallet,
   UTxO,
 } from "@meshsdk/core";
 
@@ -967,56 +959,12 @@ export function getBundledValidators(): GiftCardValidators {
 }
 
 /**
- * Minimal wallet surface the contracts need. MeshWallet (backend) satisfies
- * it, so the library is not tied to a particular wallet implementation. The
- * Settings builders of @contracts-library/meshjs take its UTxOs, collateral
- * and change address as Mesh `UTxO`s.
+ * Where the contracts read the chain and send transactions. Every Mesh
+ * provider (BlockfrostProvider, YaciProvider, ...) is both. Give a MeshWallet
+ * the same provider object: its UTxO reads are cached for 10 s, and a submit
+ * clears that cache.
  */
-export interface GiftCardWallet {
-  getUtxos(): Promise<UTxO[]>;
-  getCollateral(): Promise<UTxO[]>;
-  getChangeAddress(): Promise<string>;
-  signTx(unsignedTx: string, partialSign?: boolean): Promise<string>;
-  submitTx(tx: string): Promise<string>;
-}
-
-/**
- * Where the contracts read the chain, send transactions and, for the Settings
- * transactions, evaluate scripts. Every Mesh provider (BlockfrostProvider,
- * YaciProvider, ...) is all three. Give a MeshWallet the same provider object:
- * its UTxO reads are cached for 10 s, and a submit clears that cache.
- */
-export type GiftCardProvider = IFetcher & ISubmitter & IEvaluator;
-
-/**
- * A MeshTxBuilder for the @contracts-library/meshjs builders, which take one.
- * MeshTxBuilder is deprecated in Mesh 2 and still supported: it builds through
- * TxBuilder. Its scripts are evaluated by the provider, which knows the chain's
- * slot clock: its `network` option cannot name a devnet's, which the local
- * evaluator would need for the Settings transactions' validity ranges.
- */
-export function newTxBuilder(provider: GiftCardProvider): MeshTxBuilder {
-  return new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-    evaluator: provider,
-  });
-}
-
-/** The wallet's spendable UTxOs, change address and a collateral UTxO. */
-export async function getWalletInfoForTx(wallet: GiftCardWallet): Promise<{
-  utxos: UTxO[];
-  walletAddress: string;
-  collateral: UTxO;
-}> {
-  const utxos = await wallet.getUtxos();
-  const collateral = (await wallet.getCollateral())[0];
-  const walletAddress = await wallet.getChangeAddress();
-  if (utxos.length === 0) throw new Error("No UTxOs found in wallet");
-  if (collateral === undefined)
-    throw new Error("No collateral UTxO found in wallet");
-  return { utxos, walletAddress, collateral };
-}
+export type GiftCardProvider = IFetcher & ISubmitter;
 
 /** The UTxO holding the settings NFT, or undefined if it isn't on chain. */
 export async function findSettingsUtxo(
@@ -1045,14 +993,14 @@ export type GiftCardContractInput = {
    */
   network: NetworkInput;
   /** The wallet that pays, gets the change, and signs. */
-  wallet: GiftCardWallet;
+  wallet: TxWallet;
   /** The Settings instance that can pause redemptions. */
   settings: SettingsRef;
 };
 
 export class GiftCardContract {
   private readonly provider: GiftCardProvider;
-  private readonly wallet: GiftCardWallet;
+  private readonly wallet: TxWallet;
   private readonly settings: SettingsRef;
   private readonly builder: TxBuilder;
   private readonly giftCardCompiledCode: string;
@@ -1224,23 +1172,26 @@ export class GiftCardContract {
 
 === off-chain/src/settings.ts ===
 import {
+  type BuiltTx,
   type Data,
   deserializeAddress,
-  type IFetcher,
   deserializeDatum,
+  type IFetcher,
   mConStr0,
   mConStr1,
   networkConfig,
   type NetworkInput,
   resolveScriptHash,
-  type SlotConfig,
+  toMeshUtxo,
+  TxBuilder,
+  type TxWallet,
   type UTxO,
 } from "@meshsdk/core";
 import {
-  buildApplyTx,
-  buildLaunchTx,
-  buildProposeTx,
+  applyParts,
+  launchParts,
   proposalTiming,
+  proposeParts,
   SETTINGS_TOKEN_NAME,
   type SettingsDatum,
   type SettingsParams,
@@ -1248,14 +1199,7 @@ import {
   settingsTypedScript,
 } from "@contracts-library/meshjs";
 
-import {
-  findSettingsUtxo,
-  type GiftCardProvider,
-  type GiftCardWallet,
-  getWalletInfoForTx,
-  newTxBuilder,
-  type SettingsRef,
-} from "./contract.js";
+import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./contract.js";
 
 // Version note: @contracts-library/meshjs (package.json) ships the Settings
 // validator that the on-chain code reads through contracts-library-aiken
@@ -1265,7 +1209,9 @@ import {
 // (beta). It holds one value, `{ pause_protocol: Bool }`, that the gift card's
 // `redeem` validator reads. Changing it takes two transactions: `propose` writes
 // the new value as pending, and `apply` makes it current once `applyDelay` ms
-// have passed since the proposal's validity window closed.
+// have passed since the proposal's validity window closed. The library gives
+// each transaction as Mesh `TxBuilder` parts; this module builds them, the same
+// way ./contract.ts builds the gift-card transactions.
 //
 // Like ./contract.ts, this module has no Node-only dependencies.
 
@@ -1283,27 +1229,6 @@ export const PROPOSE_TTL_MS = 180_000;
 export async function chainTime(fetcher: IFetcher): Promise<number> {
   const block = await fetcher.get("blocks/latest");
   return Number(block.time) * 1000;
-}
-
-/** Networks the contracts-library builders know the slot timing of. */
-export type SettingsNetwork = "preview" | "preprod" | "mainnet";
-
-/**
- * What the contracts-library builders take for a network: a named one they
- * know, and the slot clock to build validity ranges with. A devnet is named
- * by its network id alone ("preview" for 0) and brings its own clock.
- */
-function libraryNetwork(network: NetworkInput): {
-  network: SettingsNetwork;
-  slotConfig: SlotConfig;
-} {
-  const config = networkConfig(network);
-  const named = ["preview", "preprod", "mainnet"].includes(config.name)
-    ? (config.name as SettingsNetwork)
-    : config.networkId === 1
-      ? "mainnet"
-      : "preview";
-  return { network: named, slotConfig: config.slotConfig };
 }
 
 /**
@@ -1418,75 +1343,64 @@ export function decodeSettings(datumCbor: string): {
   };
 }
 
-/** The payment key hash behind a wallet's change address. */
-async function walletKeyHash(wallet: GiftCardWallet): Promise<string> {
-  const { pubKeyHash } = deserializeAddress(await wallet.getChangeAddress());
+/** The payment key hash behind a change address. */
+function paymentKeyHash(address: string): string {
+  const { pubKeyHash } = deserializeAddress(address);
   if (!pubKeyHash) throw new Error("The wallet's change address has no payment key");
   return pubKeyHash;
 }
 
 export type SettingsInput = {
-  /** Reads chain state, evaluates scripts, and submits. */
+  /**
+   * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
+   * Give the wallet the same provider object (see `GiftCardProvider`).
+   */
   provider: GiftCardProvider;
   /** The wallet that pays, signs, and holds the key that may change Settings. */
-  wallet: GiftCardWallet;
+  wallet: TxWallet;
   /**
    * "preview", "preprod", "mainnet", or a devnet's `customNetwork(...)` (see
-   * `resolveNetwork` in ./node.ts), whose slot clock the propose/apply
-   * validity ranges are built with.
+   * `resolveNetwork` in ./node.ts). Its slot clock turns the propose/apply
+   * validity ranges into slots, and the local evaluator runs the scripts on it.
    */
   network: NetworkInput;
 };
 
 /**
- * Sign with the wallet and submit through it. A MeshWallet's submit clears
- * the cache its UTxO reads go through, so the next transaction does not
- * spend what this one spent. Returns the tx hash.
- */
-export async function signAndSubmit(
-  wallet: GiftCardWallet,
-  unsignedTx: string,
-): Promise<string> {
-  return wallet.submitTx(await wallet.signTx(unsignedTx));
-}
-
-/**
  * Build the transaction that launches a new Settings instance owned by the
  * wallet's key: it spends a wallet UTxO as the one-shot seed, mints the settings
- * NFT and locks it with `{ pause_protocol: paused }`. Returns the UNSIGNED
- * transaction and the deployment to persist once it is submitted.
+ * NFT and locks it with `{ pause_protocol: paused }`. Returns the built, UNSIGNED
+ * transaction (`await built.sign()` then `await built.submit()`) and the
+ * deployment to persist once it is submitted.
  */
 export async function launchSettings(
   input: SettingsInput & { applyDelay?: number; paused?: boolean },
-): Promise<{ unsignedTx: string; deployment: SettingsDeployment }> {
-  const { utxos, walletAddress, collateral } = await getWalletInfoForTx(input.wallet);
-  // May also be the collateral, which is only consumed if a script fails.
+): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
+  const builder = new TxBuilder({ network: input.network, provider: input.provider });
+  const { utxos, changeAddress } = await builder.readPayer(input.wallet);
   const seed = utxos[0];
+  if (seed === undefined) throw new Error("No UTxOs found in wallet");
 
-  const authKeyHash = await walletKeyHash(input.wallet);
+  const authKeyHash = paymentKeyHash(changeAddress);
   const deployment: SettingsDeployment = {
-    seedUtxo: { txHash: seed.input.txHash, outputIndex: seed.input.outputIndex },
+    seedUtxo: { txHash: seed.txHash, outputIndex: seed.outputIndex },
     authKeyHash,
     applyDelay: input.applyDelay ?? 0,
   };
 
-  const unsignedTx = await buildLaunchTx({
-    txBuilder: newTxBuilder(input.provider),
+  const parts = launchParts({
     script: settingsScriptFor(deployment),
-    seedUtxo: seed,
+    seedUtxo: toMeshUtxo(seed),
     datum: {
       current: protocolSettingsData(input.paused ?? false),
       next: null,
       nextApply: null,
     },
-    outputIndex: 0,
-    utxos: utxos.filter((u) => u !== seed),
-    changeAddress: walletAddress,
-    collateralUtxo: collateral,
     applyAuth: { kind: "key", hash: authKeyHash },
-    network: libraryNetwork(input.network).network,
+    networkId: networkConfig(input.network).networkId === 1 ? 1 : 0,
   });
-  return { unsignedTx, deployment };
+  const built = await builder.build(parts, { payer: input.wallet });
+  return { built, deployment };
 }
 
 /** A launched Settings instance: read it, propose a change, apply it. */
@@ -1494,11 +1408,13 @@ export class ProtocolSettings {
   readonly ref: SettingsRef;
   private readonly input: SettingsInput;
   private readonly deployment: SettingsDeployment;
+  private readonly builder: TxBuilder;
 
   constructor(input: SettingsInput & { deployment: SettingsDeployment }) {
     this.input = input;
     this.deployment = input.deployment;
     this.ref = settingsRefFor(input.deployment, networkConfig(input.network).networkId);
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
   }
 
   /** The Settings UTxO and its decoded datum. */
@@ -1519,71 +1435,50 @@ export class ProtocolSettings {
   }
 
   /**
-   * Build the transaction that proposes `{ pause_protocol: paused }`. Returns
-   * the UNSIGNED transaction and the earliest time (POSIX ms) it can be applied.
+   * Build the transaction that proposes `{ pause_protocol: paused }`, valid
+   * from `now` (default: the chain's). Returns the built, UNSIGNED transaction
+   * and the earliest time (POSIX ms) it can be applied.
    */
   async proposePaused(
     paused: boolean,
     now?: number,
-  ): Promise<{ unsignedTx: string; applyAfter: number }> {
-    now ??= await chainTime(this.input.provider);
+  ): Promise<{ built: BuiltTx; applyAfter: number }> {
+    const validFrom = now ?? (await chainTime(this.input.provider));
     const { utxo, datum } = await this.fetch();
-    const { utxos, walletAddress, collateral } = await getWalletInfoForTx(this.input.wallet);
-    const { network, slotConfig } = libraryNetwork(this.input.network);
-    const unsignedTx = await buildProposeTx({
-      txBuilder: newTxBuilder(this.input.provider),
+    const timing = {
+      validFrom,
+      applyDelay: this.deployment.applyDelay,
+      ttlMs: PROPOSE_TTL_MS,
+    };
+    const parts = proposeParts({
+      ...timing,
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,
       datum,
       newValue: protocolSettingsData(paused),
-      now,
-      outputIndex: 0,
-      utxos,
-      changeAddress: walletAddress,
-      collateralUtxo: collateral,
       proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
-      applyDelay: this.deployment.applyDelay,
-      ttlMs: PROPOSE_TTL_MS,
-      network,
-      customSlotConfig: slotConfig,
     });
-    const { nextApply } = proposalTiming({
-      now,
-      applyDelay: this.deployment.applyDelay,
-      slotConfig,
-      ttlMs: PROPOSE_TTL_MS,
-    });
-    return { unsignedTx, applyAfter: nextApply };
+    const built = await this.builder.build(parts, { payer: this.input.wallet });
+    return { built, applyAfter: proposalTiming(timing).nextApply };
   }
 
   /**
-   * Build the transaction that makes the pending proposal current. Fails if
-   * there is none, or if the chain has not reached its `applyAfter` time.
+   * Build the transaction that makes the pending proposal current, valid from
+   * `now` (default: the chain's). Fails if there is none, or if that time has
+   * not reached its `applyAfter`. Returns the built, UNSIGNED transaction.
    */
-  async apply(now?: number): Promise<string> {
-    now ??= await chainTime(this.input.provider);
+  async apply(now?: number): Promise<BuiltTx> {
+    const validFrom = now ?? (await chainTime(this.input.provider));
     const { utxo, datum } = await this.fetch();
-    const { utxos, walletAddress, collateral } = await getWalletInfoForTx(this.input.wallet);
-    const { network, slotConfig } = libraryNetwork(this.input.network);
-    return buildApplyTx({
-      txBuilder: newTxBuilder(this.input.provider),
+    const parts = applyParts({
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,
       datum,
-      now,
-      outputIndex: 0,
-      utxos,
-      changeAddress: walletAddress,
-      collateralUtxo: collateral,
+      validFrom,
       applyAuth: { kind: "key", hash: this.deployment.authKeyHash },
-      network,
-      customSlotConfig: slotConfig,
     });
+    return this.builder.build(parts, { payer: this.input.wallet });
   }
-
-  /** Sign an unsigned transaction with the wallet and submit it. Returns the tx hash. */
-  signAndSubmit = (unsignedTx: string): Promise<string> =>
-    signAndSubmit(this.input.wallet, unsignedTx);
 }
 
 === off-chain/src/node.ts ===
@@ -1908,7 +1803,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings, signAndSubmit } from "./settings.js";
+import { launchSettings } from "./settings.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -2003,13 +1898,15 @@ async function settingsInit(applyDelay: number): Promise<void> {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
-  const { unsignedTx, deployment } = await launchSettings({
+  const { built, deployment } = await launchSettings({
     provider,
     wallet,
     network: await resolveNetwork(env, provider),
     applyDelay,
   });
-  const txHash = await signAndSubmit(wallet, unsignedTx);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, address);
   saveDeployment(deployment);
 
@@ -2035,7 +1932,9 @@ async function setPaused(paused: boolean): Promise<void> {
     console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
-    const proposeTx = await settings.signAndSubmit(proposal.unsignedTx);
+    await proposal.built.sign();
+    await proposal.built.submit();
+    const proposeTx = proposal.built.txHash;
     console.log(`Proposed pause_protocol = ${paused}.`);
     console.log(`  tx: ${proposeTx}`);
     await waitForTx(provider, proposeTx, address);
@@ -2045,7 +1944,10 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
   await waitUntil(provider, applyAfter);
 
-  const applyTx = await settings.signAndSubmit(await settings.apply());
+  const apply = await settings.apply();
+  await apply.sign();
+  await apply.submit();
+  const applyTx = apply.txHash;
   await waitForTx(provider, applyTx, address);
   console.log(`Applied: pause_protocol = ${paused}.`);
   console.log(`  tx: ${applyTx}`);
@@ -2294,7 +2196,9 @@ import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
-import { launchSettings, ProtocolSettings, signAndSubmit } from "./settings.js";
+import type { BuiltTx } from "@meshsdk/core";
+
+import { launchSettings, ProtocolSettings } from "./settings.js";
 
 // End-to-end integration test against a real local devnet (Yaci DevKit):
 // launch a Settings instance, lock a gift card, pause the protocol (redeeming
@@ -2333,6 +2237,13 @@ if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Sign a built transaction with its payer and submit it. Returns the tx hash. */
+async function signAndSubmit(built: BuiltTx): Promise<string> {
+  await built.sign();
+  await built.submit();
+  return built.txHash;
+}
 
 /** Poll `fn` until `ok(result)` or we run out of tries. */
 async function poll<T>(
@@ -2390,7 +2301,7 @@ async function poll<T>(
 
     // Launch the Settings instance, unpaused.
     const launch = await launchSettings({ ...settingsInput, applyDelay: 0 });
-    await waitForTx(provider, await signAndSubmit(wallet, launch.unsignedTx));
+    await waitForTx(provider, await signAndSubmit(launch.built));
     const settings = new ProtocolSettings({ ...settingsInput, deployment: launch.deployment });
     expect(await settings.read()).toEqual({ paused: false, pending: null });
 
@@ -2403,9 +2314,9 @@ async function poll<T>(
 
     const setPaused = async (paused: boolean) => {
       const proposal = await settings.proposePaused(paused);
-      await waitForTx(provider, await settings.signAndSubmit(proposal.unsignedTx));
+      await waitForTx(provider, await signAndSubmit(proposal.built));
       await waitUntil(provider, proposal.applyAfter);
-      await waitForTx(provider, await settings.signAndSubmit(await settings.apply()));
+      await waitForTx(provider, await signAndSubmit(await settings.apply()));
       expect(await settings.read()).toEqual({ paused, pending: null });
     };
 
