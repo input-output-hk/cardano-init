@@ -32,10 +32,9 @@ describe("GiftCard off-chain", () => {
       // No validators passed — the contract uses the bundled blueprint.
       const contract = new GiftCardContract({
         // Pure derivation does not touch these; cast for the offline test.
-        fetcher: undefined as never,
-        submitter: undefined as never,
+        provider: undefined as never,
         wallet: undefined as never,
-        networkId: 0,
+        network: "preview",
       });
 
       const scripts = contract.getScripts("hello world", SEED_UTXO);

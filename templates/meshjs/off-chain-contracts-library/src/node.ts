@@ -3,14 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
+  customNetwork,
   MeshWallet,
-  type SlotConfig,
+  type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
-import { YaciProvider as CompatibleYaciProvider } from "./yaci-provider.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
@@ -105,30 +105,35 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
-      ? new CompatibleYaciProvider(config.url, config.adminUrl)
-      : new CompatibleYaciProvider(config.url);
+      ? new YaciProvider(config.url, config.adminUrl)
+      : new YaciProvider(config.url);
   }
   return new BlockfrostProvider(config.projectId);
 }
 
 /**
- * The slot timing of a local devnet, which differs from the public network
- * named by CARDANO_NETWORK. Derived from the devnet's latest block (its time
- * and slot) and genesis slot length. `undefined` on Blockfrost, where the
- * public network's timing applies.
+ * The network to build for. A public network is known by name. A local
+ * devnet is described as a `customNetwork` with its own slot clock (it
+ * restarts with a new genesis): its slot length and epoch length from the
+ * indexer's `/genesis` when it serves one (else 1 s slots), and its start from
+ * the latest block's time and slot.
  */
-export async function fetchSlotConfig(
+export async function resolveNetwork(
+  env: GiftCardEnv,
   provider: ChainProvider,
-): Promise<SlotConfig | undefined> {
-  if (!(provider instanceof YaciProvider)) return undefined;
-  let slotLength = 1000;
+): Promise<NetworkInput> {
+  if (env.provider.kind !== "yaci") return env.network;
+
+  let slotLengthMs = 1000;
   let epochLength = 432000;
+  let magic: number | undefined;
   try {
     const genesis = await provider.get("genesis");
-    if (Number(genesis?.slot_length) > 0) slotLength = Number(genesis.slot_length) * 1000;
+    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
     if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
+    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
   } catch {
-    // No genesis endpoint: keep the devnet default of 1s slots.
+    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
   }
   const block = await provider.get("blocks/latest");
   const slot = Number(block?.slot);
@@ -136,13 +141,13 @@ export async function fetchSlotConfig(
   if (!Number.isFinite(slot) || !Number.isFinite(time)) {
     throw new Error("The devnet returned no latest block to derive its slot timing");
   }
-  return {
-    zeroTime: time * 1000 - slot * slotLength,
-    zeroSlot: 0,
-    slotLength,
-    startEpoch: 0,
+  return customNetwork({
+    name: "devnet",
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
     epochLength,
-  };
+  });
 }
 
 /**
@@ -172,6 +177,10 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
+  // The wallet and the contracts share this one provider object on purpose:
+  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
+  // 10 s), and a submit clears that cache, so the next build sees the UTxOs
+  // the last one spent as gone.
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
@@ -185,8 +194,8 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
 
 /**
  * Wire up the provider, the wallet, the Settings instance in `deployment`, and
- * a GiftCardContract gated by it. Backend convenience; a frontend builds its own
- * BrowserWallet and constructs ProtocolSettings / GiftCardContract directly.
+ * a GiftCardContract gated by it. Backend convenience; a frontend constructs
+ * ProtocolSettings / GiftCardContract directly with its own wallet.
  */
 export async function createGiftCardContractFromEnv(options: {
   env: GiftCardEnv;
@@ -199,20 +208,13 @@ export async function createGiftCardContractFromEnv(options: {
 }> {
   const { env, deployment } = options;
   const { wallet, provider } = await createWalletFromEnv(env);
-  const access = { fetcher: provider, submitter: provider };
+  const network = await resolveNetwork(env, provider);
 
-  const settings = new ProtocolSettings({
-    ...access,
-    wallet,
-    networkId: env.networkId,
-    network: env.network,
-    slotConfig: await fetchSlotConfig(provider),
-    deployment,
-  });
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
   const contract = new GiftCardContract({
-    ...access,
+    provider,
+    network,
     wallet,
-    networkId: env.networkId,
     settings: settings.ref,
   });
 

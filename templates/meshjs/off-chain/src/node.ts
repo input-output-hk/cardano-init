@@ -1,10 +1,15 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { BlockfrostProvider, MeshWallet, YaciProvider } from "@meshsdk/core";
+import {
+  BlockfrostProvider,
+  customNetwork,
+  MeshWallet,
+  NetworkInput,
+  YaciProvider,
+} from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
-import { YaciProvider as CompatibleYaciProvider } from "./yaci-provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -98,17 +103,56 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
-      ? new CompatibleYaciProvider(config.url, config.adminUrl)
-      : new CompatibleYaciProvider(config.url);
+      ? new YaciProvider(config.url, config.adminUrl)
+      : new YaciProvider(config.url);
   }
   return new BlockfrostProvider(config.projectId);
+}
+
+/**
+ * The network to build for. A public network is known by name. A local
+ * devnet is described as a `customNetwork` with its own slot clock (it
+ * restarts with a new genesis): its slot length and epoch length from the
+ * indexer's `/genesis` when it serves one (else 1 s slots), and its start from
+ * the latest block's time and slot.
+ */
+export async function resolveNetwork(
+  env: GiftCardEnv,
+  provider: ChainProvider,
+): Promise<NetworkInput> {
+  if (env.provider.kind !== "yaci") return env.network;
+
+  let slotLengthMs = 1000;
+  let epochLength = 432000;
+  let magic: number | undefined;
+  try {
+    const genesis = await provider.get("genesis");
+    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
+    if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
+    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
+  } catch {
+    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
+  }
+  const block = await provider.get("blocks/latest");
+  const slot = Number(block?.slot);
+  const time = Number(block?.time);
+  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
+    throw new Error("The devnet returned no latest block to derive its slot timing");
+  }
+  return customNetwork({
+    name: "devnet",
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
+    epochLength,
+  });
 }
 
 /**
  * Wire up a provider (Yaci devnet or Blockfrost, per the environment), a
  * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. The wallet is initialized and ready to use.
- * Backend convenience; a frontend builds its own BrowserWallet and constructs
+ * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
  * GiftCardContract directly.
  */
 export async function createGiftCardContractFromEnv(options: {
@@ -119,6 +163,10 @@ export async function createGiftCardContractFromEnv(options: {
   provider: ChainProvider;
 }> {
   const { env } = options;
+  // The wallet and the contract share this one provider object on purpose:
+  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
+  // 10 s), and each transaction's submit() clears that cache, so the next
+  // build sees the UTxOs the last one spent as gone.
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
@@ -129,15 +177,13 @@ export async function createGiftCardContractFromEnv(options: {
   await wallet.init();
 
   const contract = new GiftCardContract({
-    fetcher: provider,
-    submitter: provider,
+    provider,
+    network: await resolveNetwork(env, provider),
     wallet,
-    networkId: env.networkId,
   });
 
   return { contract, wallet, provider };
 }
-
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
  * wallet has something to spend. No-op on Blockfrost (use a pre-funded wallet

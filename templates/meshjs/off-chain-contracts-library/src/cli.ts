@@ -6,6 +6,7 @@ import {
   type GiftCardEnv,
   loadDeployment,
   loadEnv,
+  resolveNetwork,
   saveDeployment,
   topupOnDevnet,
   waitForTx,
@@ -106,15 +107,15 @@ async function settingsInit(applyDelay: number): Promise<void> {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
-  const { unsignedTx, deployment } = await launchSettings({
-    fetcher: provider,
-    submitter: provider,
+  const { built, deployment } = await launchSettings({
+    provider,
     wallet,
-    networkId: env.networkId,
-    network: env.network,
+    network: await resolveNetwork(env, provider),
     applyDelay,
   });
-  const txHash = await wallet.submitTx(await wallet.signTx(unsignedTx));
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, address);
   saveDeployment(deployment);
 
@@ -140,7 +141,9 @@ async function setPaused(paused: boolean): Promise<void> {
     console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
-    const proposeTx = await settings.signAndSubmit(proposal.unsignedTx);
+    await proposal.built.sign();
+    await proposal.built.submit();
+    const proposeTx = proposal.built.txHash;
     console.log(`Proposed pause_protocol = ${paused}.`);
     console.log(`  tx: ${proposeTx}`);
     await waitForTx(provider, proposeTx, address);
@@ -150,7 +153,10 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
   await waitUntil(provider, applyAfter);
 
-  const applyTx = await settings.signAndSubmit(await settings.apply());
+  const apply = await settings.apply();
+  await apply.sign();
+  await apply.submit();
+  const applyTx = apply.txHash;
   await waitForTx(provider, applyTx, address);
   console.log(`Applied: pause_protocol = ${paused}.`);
   console.log(`  tx: ${applyTx}`);
@@ -163,10 +169,10 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
-  const unsignedTx = await contract.createGiftCard(tokenName, [
-    { unit: "lovelace", quantity: lovelace },
-  ]);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
+  await built.sign(); // the wallet signs
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, address);
 
   console.log(`Gift card "${tokenName}" created.`);
@@ -185,8 +191,10 @@ async function redeem(createTxHash: string): Promise<void> {
     );
   }
 
-  const unsignedTx = await contract.redeemGiftCard(giftCardUtxo);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.redeemGiftCard(giftCardUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, await wallet.getChangeAddress());
 
   console.log("Gift card redeemed; assets released to your wallet.");

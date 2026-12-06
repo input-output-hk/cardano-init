@@ -1,10 +1,12 @@
 # Off-chain component (MeshJS) — GiftCard
 # Part of {{ project_name }}
 #
-# @meshsdk/* is pinned to exactly 1.9.1 in package.json: from 1.9.2, MeshWallet
-# caches the wallet's UTxOs for 10 s, so a transaction built right after
-# another one spends UTxOs that one already spent ("Unknown transaction input").
-# Re-run the devnet integration test before bumping it.
+# @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
+# caches the wallet's UTxOs for 10 s; on 2.x a transaction's submit() clears
+# that cache, as long as the wallet and the contract share one provider object
+# (see src/node.ts). Otherwise a transaction built right after another one
+# spends UTxOs that one already spent ("Unknown transaction input"). Re-run the
+# devnet integration test before bumping it.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet

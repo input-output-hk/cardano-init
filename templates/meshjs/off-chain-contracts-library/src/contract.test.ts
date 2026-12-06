@@ -35,10 +35,9 @@ function settingsRef(outputIndex: number): SettingsRef {
 function offlineContract(settings: SettingsRef): GiftCardContract {
   return new GiftCardContract({
     // Pure derivation does not touch these; cast for the offline test.
-    fetcher: undefined as never,
-    submitter: undefined as never,
+    provider: undefined as never,
     wallet: undefined as never,
-    networkId: 0,
+    network: "preview",
     settings,
   });
 }
