@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet } from "@meshsdk/core";
+import { MeshWallet, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { YaciProvider } from "./yaci-provider.js";
+import { resolveNetwork } from "./node.js";
 
 // End-to-end integration test: a full mint→lock→redeem round-trip against a
 // real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
@@ -112,29 +112,30 @@ async function confirmed(
       (utxos) => utxos.length >= 2,
     );
 
-    const contract = new GiftCardContract({
-      fetcher: provider,
-      submitter: provider,
-      wallet,
+    const network = await resolveNetwork({
+      network: "preview",
       networkId: 0,
+      provider: { kind: "yaci", url: indexerUrl, adminUrl },
+      mnemonic: words,
     });
+    const contract = new GiftCardContract({ provider, network, wallet });
 
     // Create: mint a unique token and lock 5 ADA at the redeem script address.
-    const createTx = await contract.signAndSubmit(
-      await contract.createGiftCard("IntegrationGift", [
-        { unit: "lovelace", quantity: "5000000" },
-      ]),
-    );
-    await confirmed(provider, createTx);
+    const create = await contract.createGiftCard("IntegrationGift", {
+      lovelace: 5_000_000n,
+    });
+    await create.sign();
+    await create.submit();
+    await confirmed(provider, create.txHash);
 
-    const giftUtxo = await contract.getGiftCardUtxo(createTx);
+    const giftUtxo = await contract.getGiftCardUtxo(create.txHash);
     expect(giftUtxo, "the create tx should produce a gift-card UTxO").toBeDefined();
 
     // Redeem: burn the token and release the locked assets back to the wallet.
-    const redeemTx = await contract.signAndSubmit(
-      await contract.redeemGiftCard(giftUtxo!),
-    );
-    await confirmed(provider, redeemTx);
-    expect(redeemTx).toMatch(/^[0-9a-f]{64}$/);
+    const redeem = await contract.redeemGiftCard(giftUtxo!);
+    await redeem.sign();
+    await redeem.submit();
+    await confirmed(provider, redeem.txHash);
+    expect(redeem.txHash).toMatch(/^[0-9a-f]{64}$/);
   }, 180_000);
 });

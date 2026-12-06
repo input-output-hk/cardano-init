@@ -65,10 +65,10 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
-  const unsignedTx = await contract.createGiftCard(tokenName, [
-    { unit: "lovelace", quantity: lovelace },
-  ]);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
+  await built.sign(); // the wallet signs
+  await built.submit();
+  const { txHash } = built;
 
   console.log(`Gift card "${tokenName}" created.`);
   console.log(`  tx: ${txHash}`);
@@ -87,8 +87,10 @@ async function redeem(createTxHash: string): Promise<void> {
     );
   }
 
-  const unsignedTx = await contract.redeemGiftCard(giftCardUtxo);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.redeemGiftCard(giftCardUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
 
   console.log("Gift card redeemed; assets released to your wallet.");
   console.log(`  tx: ${txHash}`);

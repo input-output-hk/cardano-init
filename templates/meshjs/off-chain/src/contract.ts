@@ -1,25 +1,26 @@
 import {
+  applyParamsToScript,
   builtinByteString,
   BuiltinByteString,
+  BuiltTx,
+  deserializeDatum,
   Integer,
+  IFetcher,
+  ISubmitter,
   List,
   mConStr0,
   mConStr1,
+  mint,
+  NetworkInput,
+  output,
   outputReference,
-  stringToHex,
-} from "@meshsdk/common";
-import {
-  Asset,
-  deserializeDatum,
-  IEvaluator,
-  IFetcher,
-  ISubmitter,
-  MeshTxBuilder,
   resolveScriptHash,
-  serializePlutusScript,
+  spend,
+  stringToHex,
+  TxBuilder,
+  TxWallet,
   UTxO,
 } from "@meshsdk/core";
-import { applyParamsToScript } from "@meshsdk/core-cst";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 
@@ -119,76 +120,53 @@ export function getBundledValidators(): GiftCardValidators {
 }
 
 /**
- * Minimal wallet surface the contract needs. Both MeshWallet (backend) and
- * BrowserWallet (frontend) satisfy this structurally, so the library is not
- * tied to a particular wallet implementation.
+ * Where the contract reads the chain and sends transactions. Every Mesh
+ * provider (BlockfrostProvider, YaciProvider, ...) is both.
  */
-export interface GiftCardWallet {
-  getUtxos(): Promise<UTxO[]>;
-  getCollateral(): Promise<UTxO[]>;
-  getChangeAddress(): Promise<string>;
-  signTx(unsignedTx: string, partialSign?: boolean): Promise<string>;
-  submitTx(tx: string): Promise<string>;
-}
+export type GiftCardProvider = IFetcher & ISubmitter;
+
+/**
+ * The lovelace and assets to lock in a gift card, by unit (policy id + hex
+ * asset name); amounts are bigint, e.g. `{ lovelace: 5_000_000n }`.
+ */
+export type GiftValue = { lovelace?: bigint } & Record<string, bigint>;
 
 export type GiftCardContractInput = {
-  /** Reads chain state (UTxOs). A provider such as BlockfrostProvider works. */
-  fetcher: IFetcher;
-  /** Submits signed transactions. A provider such as BlockfrostProvider works. */
-  submitter: ISubmitter;
   /**
-   * Computes Plutus script execution units for the transaction. Required for
-   * the on-chain scripts to balance correctly — providers such as
-   * BlockfrostProvider and YaciProvider implement this. Defaults to the
-   * `submitter` when it also implements `IEvaluator` (both providers do).
+   * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
+   * Give a MeshWallet the same provider object: its UTxO reads are cached for
+   * 10 s, and a submit through this provider clears that cache.
    */
-  evaluator?: IEvaluator;
-  /** The wallet that funds, signs, and submits. */
-  wallet: GiftCardWallet;
-  /** 0 for testnets (preview/preprod), 1 for mainnet. */
-  networkId: number;
+  provider: GiftCardProvider;
+  /**
+   * The network transactions are built for: "preview", "preprod", "mainnet",
+   * or a devnet's `customNetwork(...)`. Every address is checked against it.
+   */
+  network: NetworkInput;
+  /**
+   * The wallet that pays, gets the change, and signs: a MeshWallet (backend)
+   * or a CIP-30 wallet API (frontend).
+   */
+  wallet: TxWallet;
 };
 
 export class GiftCardContract {
-  private readonly fetcher: IFetcher;
-  private readonly submitter: ISubmitter;
-  private readonly evaluator?: IEvaluator;
-  private readonly wallet: GiftCardWallet;
-  private readonly networkId: number;
+  private readonly provider: GiftCardProvider;
+  private readonly wallet: TxWallet;
+  private readonly builder: TxBuilder;
   private readonly giftCardCompiledCode: string;
   private readonly redeemCompiledCode: string;
 
   constructor(input: GiftCardContractInput) {
-    this.fetcher = input.fetcher;
-    this.submitter = input.submitter;
-    // Fall back to the submitter as evaluator (BlockfrostProvider / YaciProvider
-    // implement IEvaluator), so Plutus ex-units are computed without extra wiring.
-    this.evaluator =
-      input.evaluator ??
-      (input.submitter != null &&
-      typeof (input.submitter as { evaluateTx?: unknown }).evaluateTx === "function"
-        ? (input.submitter as unknown as IEvaluator)
-        : undefined);
+    this.provider = input.provider;
     this.wallet = input.wallet;
-    this.networkId = input.networkId;
+    // One builder builds every transaction. It reads protocol parameters and
+    // cost models from the provider, and works out the scripts' execution
+    // units with Mesh's local evaluator: no provider evaluation endpoint needed.
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     const validators = getBundledValidators();
     this.giftCardCompiledCode = validators.giftCard;
     this.redeemCompiledCode = validators.redeem;
-  }
-
-  /** A fresh transaction builder. One builder builds one transaction. */
-  private async newTxBuilder(): Promise<MeshTxBuilder> {
-    // The script-integrity hash must use this chain's current cost models.
-    // Fetch explicitly so a provider failure cannot silently fall back to
-    // SDK constants that may disagree with the active protocol parameters.
-    const costModels = await this.fetcher.fetchCostModels();
-    const builder = new MeshTxBuilder({
-      fetcher: this.fetcher,
-      submitter: this.submitter,
-      evaluator: this.evaluator,
-    });
-    builder.setCostModels(costModels);
-    return builder;
   }
 
   /** Apply the (token name, seed UTxO) parameters to the one-shot mint policy. */
@@ -209,14 +187,6 @@ export class GiftCardContract {
     return applyParamsToScript(this.redeemCompiledCode, [tokenNameHex, policyId]);
   }
 
-  private getScriptAddress(scriptCbor: string): string {
-    return serializePlutusScript(
-      { code: scriptCbor, version: LANGUAGE_VERSION },
-      undefined,
-      this.networkId,
-    ).address;
-  }
-
   /**
    * Derive the parameterised scripts, policy id, and redeem address for a gift
    * card seeded by `seedUtxo`. Pure: no wallet or network access, so it is safe
@@ -235,123 +205,89 @@ export class GiftCardContract {
       giftCardScript,
       policyId,
       redeemScript,
-      redeemAddress: this.getScriptAddress(redeemScript),
+      redeemAddress: this.builder.scriptAddress({
+        code: redeemScript,
+        version: LANGUAGE_VERSION,
+      }),
       unit: policyId + tokenNameHex,
     };
   }
 
-  private async getWalletInfoForTx(): Promise<{
-    utxos: UTxO[];
-    walletAddress: string;
-    collateral: UTxO;
-  }> {
-    const utxos = await this.wallet.getUtxos();
-    const collateral = (await this.wallet.getCollateral())[0];
-    const walletAddress = await this.wallet.getChangeAddress();
-    if (utxos.length === 0) throw new Error("No UTxOs found in wallet");
-    if (collateral === undefined)
-      throw new Error("No collateral UTxO found in wallet");
-    return { utxos, walletAddress, collateral };
-  }
-
   /**
    * Build a transaction that mints a unique gift-card token and locks
-   * `giftValue` at the redeem script address. Returns the UNSIGNED transaction
-   * hex — sign and submit it with `signAndSubmit`, a browser wallet, or your
-   * own signer.
+   * `giftValue` at the redeem script address. Returns the built, UNSIGNED
+   * transaction: `await built.sign()` then `await built.submit()` (the wallet
+   * signs), or hand `built.tx` to your own signer.
    */
   createGiftCard = async (
     tokenName: string,
-    giftValue: Asset[],
-  ): Promise<string> => {
-    const { utxos, walletAddress, collateral } = await this.getWalletInfoForTx();
+    giftValue: GiftValue,
+  ): Promise<BuiltTx> => {
+    // The one-shot policy is parameterised by a UTxO the transaction spends,
+    // so the token can never be minted again: take one of the wallet's.
+    const { utxos } = await this.builder.readPayer(this.wallet);
+    const seed = utxos[0];
+    if (seed === undefined) throw new Error("No UTxOs found in wallet");
     const tokenNameHex = stringToHex(tokenName);
-    const firstUtxo = utxos[0];
-    if (firstUtxo === undefined) throw new Error("No UTxOs available");
-    const remainingUtxos = utxos.slice(1);
+    const { giftCardScript, redeemAddress, unit } = this.getScripts(tokenName, seed);
 
-    const { giftCardScript, policyId, redeemAddress, unit } = this.getScripts(
-      tokenName,
-      firstUtxo.input,
+    return this.builder.build(
+      [
+        spend.pubKey({ utxo: seed, label: "seed" }),
+        mint.plutus({
+          script: { code: giftCardScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr0([]) },
+          assets: { [tokenNameHex]: 1n },
+        }),
+        output({
+          address: redeemAddress,
+          value: { ...giftValue, [unit]: 1n },
+          // The redeem side re-derives the scripts from this datum.
+          datum: {
+            type: "inline",
+            data: [seed.txHash, seed.outputIndex, tokenNameHex],
+          },
+          label: "giftCard",
+        }),
+      ],
+      { payer: this.wallet },
     );
-
-    const builder = await this.newTxBuilder();
-    const tx = await builder
-      .txIn(
-        firstUtxo.input.txHash,
-        firstUtxo.input.outputIndex,
-        firstUtxo.output.amount,
-        firstUtxo.output.address,
-      )
-      .mintPlutusScript(LANGUAGE_VERSION)
-      .mint("1", policyId, tokenNameHex)
-      .mintingScript(giftCardScript)
-      .mintRedeemerValue(mConStr0([]))
-      .txOut(redeemAddress, [...giftValue, { unit, quantity: "1" }])
-      .txOutInlineDatumValue([
-        firstUtxo.input.txHash,
-        firstUtxo.input.outputIndex,
-        tokenNameHex,
-      ])
-      .changeAddress(walletAddress)
-      .txInCollateral(
-        collateral.input.txHash,
-        collateral.input.outputIndex,
-        collateral.output.amount,
-        collateral.output.address,
-      )
-      .selectUtxosFrom(remainingUtxos)
-      .complete();
-
-    return tx;
   };
 
   /**
    * Build a transaction that burns a gift-card token and releases the locked
-   * assets to the redeemer. `giftCardUtxo` is the UTxO sitting at the redeem
-   * script address (see `getGiftCardUtxo`). Returns the UNSIGNED transaction hex.
+   * assets to the wallet. `giftCardUtxo` is the UTxO sitting at the redeem
+   * script address (see `getGiftCardUtxo`). Returns the built, UNSIGNED
+   * transaction, as `createGiftCard` does.
    */
-  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<string> => {
-    const { utxos, walletAddress, collateral } = await this.getWalletInfoForTx();
-
+  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<BuiltTx> => {
     const inlineDatum = deserializeDatum<List>(
       giftCardUtxo.output.plutusData!,
     ).list;
     const paramTxHash = (inlineDatum[0] as BuiltinByteString).bytes;
-    const paramTxId = (inlineDatum[1] as Integer).int as number;
+    const paramTxId = Number((inlineDatum[1] as Integer).int);
     const tokenNameHex = (inlineDatum[2] as BuiltinByteString).bytes;
 
     const giftCardScript = this.giftCardCbor(tokenNameHex, paramTxHash, paramTxId);
     const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
     const redeemScript = this.redeemCbor(tokenNameHex, policyId);
 
-    const builder = await this.newTxBuilder();
-    const tx = await builder
-      .spendingPlutusScript(LANGUAGE_VERSION)
-      .txIn(
-        giftCardUtxo.input.txHash,
-        giftCardUtxo.input.outputIndex,
-        giftCardUtxo.output.amount,
-        giftCardUtxo.output.address,
-      )
-      .spendingReferenceTxInInlineDatumPresent()
-      .spendingReferenceTxInRedeemerValue("")
-      .txInScript(redeemScript)
-      .mintPlutusScript(LANGUAGE_VERSION)
-      .mint("-1", policyId, tokenNameHex)
-      .mintingScript(giftCardScript)
-      .mintRedeemerValue(mConStr1([]))
-      .changeAddress(walletAddress)
-      .txInCollateral(
-        collateral.input.txHash,
-        collateral.input.outputIndex,
-        collateral.output.amount,
-        collateral.output.address,
-      )
-      .selectUtxosFrom(utxos)
-      .complete();
-
-    return tx;
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: giftCardUtxo,
+          script: { code: redeemScript, version: LANGUAGE_VERSION },
+          redeemer: { data: "" },
+          label: "giftCard",
+        }),
+        mint.plutus({
+          script: { code: giftCardScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr1([]) },
+          assets: { [tokenNameHex]: -1n },
+        }),
+      ],
+      { payer: this.wallet },
+    );
   };
 
   /**
@@ -359,13 +295,7 @@ export class GiftCardContract {
    * output carrying an inline datum (the one locked at the redeem address).
    */
   getGiftCardUtxo = async (txHash: string): Promise<UTxO | undefined> => {
-    const utxos = await this.fetcher.fetchUTxOs(txHash);
+    const utxos = await this.provider.fetchUTxOs(txHash);
     return utxos.find((u) => u.output.plutusData !== undefined);
-  };
-
-  /** Sign an unsigned transaction with the wallet and submit it. Returns the tx hash. */
-  signAndSubmit = async (unsignedTx: string): Promise<string> => {
-    const signedTx = await this.wallet.signTx(unsignedTx);
-    return this.submitter.submitTx(signedTx);
   };
 }

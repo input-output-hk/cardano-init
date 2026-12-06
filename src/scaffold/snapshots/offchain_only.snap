@@ -262,9 +262,7 @@ CARDANO_NODE_API_URL=
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@meshsdk/common": "1.9.1",
-    "@meshsdk/core": "1.9.1",
-    "@meshsdk/core-cst": "1.9.1",
+    "@meshsdk/core": "2.0.1",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {
@@ -302,10 +300,12 @@ CARDANO_NODE_API_URL=
 # Off-chain component (MeshJS) — GiftCard
 # Part of snap-project
 #
-# @meshsdk/* is pinned to exactly 1.9.1 in package.json: from 1.9.2, MeshWallet
-# caches the wallet's UTxOs for 10 s, so a transaction built right after
-# another one spends UTxOs that one already spent ("Unknown transaction input").
-# Re-run the devnet integration test before bumping it.
+# @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
+# caches the wallet's UTxOs for 10 s; on 2.x a transaction's submit() clears
+# that cache, as long as the wallet and the contract share one provider object
+# (see src/node.ts). Otherwise a transaction built right after another one
+# spends UTxOs that one already spent ("Unknown transaction input"). Re-run the
+# devnet integration test before bumping it.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet
@@ -402,27 +402,28 @@ writeFileSync(outPath, header + body);
 
 === off-chain/src/contract.ts ===
 import {
+  applyParamsToScript,
   builtinByteString,
   BuiltinByteString,
+  BuiltTx,
+  deserializeDatum,
   Integer,
+  IFetcher,
+  ISubmitter,
   List,
   mConStr0,
   mConStr1,
+  mint,
+  NetworkInput,
+  output,
   outputReference,
-  stringToHex,
-} from "@meshsdk/common";
-import {
-  Asset,
-  deserializeDatum,
-  IEvaluator,
-  IFetcher,
-  ISubmitter,
-  MeshTxBuilder,
   resolveScriptHash,
-  serializePlutusScript,
+  spend,
+  stringToHex,
+  TxBuilder,
+  TxWallet,
   UTxO,
 } from "@meshsdk/core";
-import { applyParamsToScript } from "@meshsdk/core-cst";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 
@@ -522,76 +523,53 @@ export function getBundledValidators(): GiftCardValidators {
 }
 
 /**
- * Minimal wallet surface the contract needs. Both MeshWallet (backend) and
- * BrowserWallet (frontend) satisfy this structurally, so the library is not
- * tied to a particular wallet implementation.
+ * Where the contract reads the chain and sends transactions. Every Mesh
+ * provider (BlockfrostProvider, YaciProvider, ...) is both.
  */
-export interface GiftCardWallet {
-  getUtxos(): Promise<UTxO[]>;
-  getCollateral(): Promise<UTxO[]>;
-  getChangeAddress(): Promise<string>;
-  signTx(unsignedTx: string, partialSign?: boolean): Promise<string>;
-  submitTx(tx: string): Promise<string>;
-}
+export type GiftCardProvider = IFetcher & ISubmitter;
+
+/**
+ * The lovelace and assets to lock in a gift card, by unit (policy id + hex
+ * asset name); amounts are bigint, e.g. `{ lovelace: 5_000_000n }`.
+ */
+export type GiftValue = { lovelace?: bigint } & Record<string, bigint>;
 
 export type GiftCardContractInput = {
-  /** Reads chain state (UTxOs). A provider such as BlockfrostProvider works. */
-  fetcher: IFetcher;
-  /** Submits signed transactions. A provider such as BlockfrostProvider works. */
-  submitter: ISubmitter;
   /**
-   * Computes Plutus script execution units for the transaction. Required for
-   * the on-chain scripts to balance correctly — providers such as
-   * BlockfrostProvider and YaciProvider implement this. Defaults to the
-   * `submitter` when it also implements `IEvaluator` (both providers do).
+   * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
+   * Give a MeshWallet the same provider object: its UTxO reads are cached for
+   * 10 s, and a submit through this provider clears that cache.
    */
-  evaluator?: IEvaluator;
-  /** The wallet that funds, signs, and submits. */
-  wallet: GiftCardWallet;
-  /** 0 for testnets (preview/preprod), 1 for mainnet. */
-  networkId: number;
+  provider: GiftCardProvider;
+  /**
+   * The network transactions are built for: "preview", "preprod", "mainnet",
+   * or a devnet's `customNetwork(...)`. Every address is checked against it.
+   */
+  network: NetworkInput;
+  /**
+   * The wallet that pays, gets the change, and signs: a MeshWallet (backend)
+   * or a CIP-30 wallet API (frontend).
+   */
+  wallet: TxWallet;
 };
 
 export class GiftCardContract {
-  private readonly fetcher: IFetcher;
-  private readonly submitter: ISubmitter;
-  private readonly evaluator?: IEvaluator;
-  private readonly wallet: GiftCardWallet;
-  private readonly networkId: number;
+  private readonly provider: GiftCardProvider;
+  private readonly wallet: TxWallet;
+  private readonly builder: TxBuilder;
   private readonly giftCardCompiledCode: string;
   private readonly redeemCompiledCode: string;
 
   constructor(input: GiftCardContractInput) {
-    this.fetcher = input.fetcher;
-    this.submitter = input.submitter;
-    // Fall back to the submitter as evaluator (BlockfrostProvider / YaciProvider
-    // implement IEvaluator), so Plutus ex-units are computed without extra wiring.
-    this.evaluator =
-      input.evaluator ??
-      (input.submitter != null &&
-      typeof (input.submitter as { evaluateTx?: unknown }).evaluateTx === "function"
-        ? (input.submitter as unknown as IEvaluator)
-        : undefined);
+    this.provider = input.provider;
     this.wallet = input.wallet;
-    this.networkId = input.networkId;
+    // One builder builds every transaction. It reads protocol parameters and
+    // cost models from the provider, and works out the scripts' execution
+    // units with Mesh's local evaluator: no provider evaluation endpoint needed.
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     const validators = getBundledValidators();
     this.giftCardCompiledCode = validators.giftCard;
     this.redeemCompiledCode = validators.redeem;
-  }
-
-  /** A fresh transaction builder. One builder builds one transaction. */
-  private async newTxBuilder(): Promise<MeshTxBuilder> {
-    // The script-integrity hash must use this chain's current cost models.
-    // Fetch explicitly so a provider failure cannot silently fall back to
-    // SDK constants that may disagree with the active protocol parameters.
-    const costModels = await this.fetcher.fetchCostModels();
-    const builder = new MeshTxBuilder({
-      fetcher: this.fetcher,
-      submitter: this.submitter,
-      evaluator: this.evaluator,
-    });
-    builder.setCostModels(costModels);
-    return builder;
   }
 
   /** Apply the (token name, seed UTxO) parameters to the one-shot mint policy. */
@@ -612,14 +590,6 @@ export class GiftCardContract {
     return applyParamsToScript(this.redeemCompiledCode, [tokenNameHex, policyId]);
   }
 
-  private getScriptAddress(scriptCbor: string): string {
-    return serializePlutusScript(
-      { code: scriptCbor, version: LANGUAGE_VERSION },
-      undefined,
-      this.networkId,
-    ).address;
-  }
-
   /**
    * Derive the parameterised scripts, policy id, and redeem address for a gift
    * card seeded by `seedUtxo`. Pure: no wallet or network access, so it is safe
@@ -638,123 +608,89 @@ export class GiftCardContract {
       giftCardScript,
       policyId,
       redeemScript,
-      redeemAddress: this.getScriptAddress(redeemScript),
+      redeemAddress: this.builder.scriptAddress({
+        code: redeemScript,
+        version: LANGUAGE_VERSION,
+      }),
       unit: policyId + tokenNameHex,
     };
   }
 
-  private async getWalletInfoForTx(): Promise<{
-    utxos: UTxO[];
-    walletAddress: string;
-    collateral: UTxO;
-  }> {
-    const utxos = await this.wallet.getUtxos();
-    const collateral = (await this.wallet.getCollateral())[0];
-    const walletAddress = await this.wallet.getChangeAddress();
-    if (utxos.length === 0) throw new Error("No UTxOs found in wallet");
-    if (collateral === undefined)
-      throw new Error("No collateral UTxO found in wallet");
-    return { utxos, walletAddress, collateral };
-  }
-
   /**
    * Build a transaction that mints a unique gift-card token and locks
-   * `giftValue` at the redeem script address. Returns the UNSIGNED transaction
-   * hex — sign and submit it with `signAndSubmit`, a browser wallet, or your
-   * own signer.
+   * `giftValue` at the redeem script address. Returns the built, UNSIGNED
+   * transaction: `await built.sign()` then `await built.submit()` (the wallet
+   * signs), or hand `built.tx` to your own signer.
    */
   createGiftCard = async (
     tokenName: string,
-    giftValue: Asset[],
-  ): Promise<string> => {
-    const { utxos, walletAddress, collateral } = await this.getWalletInfoForTx();
+    giftValue: GiftValue,
+  ): Promise<BuiltTx> => {
+    // The one-shot policy is parameterised by a UTxO the transaction spends,
+    // so the token can never be minted again: take one of the wallet's.
+    const { utxos } = await this.builder.readPayer(this.wallet);
+    const seed = utxos[0];
+    if (seed === undefined) throw new Error("No UTxOs found in wallet");
     const tokenNameHex = stringToHex(tokenName);
-    const firstUtxo = utxos[0];
-    if (firstUtxo === undefined) throw new Error("No UTxOs available");
-    const remainingUtxos = utxos.slice(1);
+    const { giftCardScript, redeemAddress, unit } = this.getScripts(tokenName, seed);
 
-    const { giftCardScript, policyId, redeemAddress, unit } = this.getScripts(
-      tokenName,
-      firstUtxo.input,
+    return this.builder.build(
+      [
+        spend.pubKey({ utxo: seed, label: "seed" }),
+        mint.plutus({
+          script: { code: giftCardScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr0([]) },
+          assets: { [tokenNameHex]: 1n },
+        }),
+        output({
+          address: redeemAddress,
+          value: { ...giftValue, [unit]: 1n },
+          // The redeem side re-derives the scripts from this datum.
+          datum: {
+            type: "inline",
+            data: [seed.txHash, seed.outputIndex, tokenNameHex],
+          },
+          label: "giftCard",
+        }),
+      ],
+      { payer: this.wallet },
     );
-
-    const builder = await this.newTxBuilder();
-    const tx = await builder
-      .txIn(
-        firstUtxo.input.txHash,
-        firstUtxo.input.outputIndex,
-        firstUtxo.output.amount,
-        firstUtxo.output.address,
-      )
-      .mintPlutusScript(LANGUAGE_VERSION)
-      .mint("1", policyId, tokenNameHex)
-      .mintingScript(giftCardScript)
-      .mintRedeemerValue(mConStr0([]))
-      .txOut(redeemAddress, [...giftValue, { unit, quantity: "1" }])
-      .txOutInlineDatumValue([
-        firstUtxo.input.txHash,
-        firstUtxo.input.outputIndex,
-        tokenNameHex,
-      ])
-      .changeAddress(walletAddress)
-      .txInCollateral(
-        collateral.input.txHash,
-        collateral.input.outputIndex,
-        collateral.output.amount,
-        collateral.output.address,
-      )
-      .selectUtxosFrom(remainingUtxos)
-      .complete();
-
-    return tx;
   };
 
   /**
    * Build a transaction that burns a gift-card token and releases the locked
-   * assets to the redeemer. `giftCardUtxo` is the UTxO sitting at the redeem
-   * script address (see `getGiftCardUtxo`). Returns the UNSIGNED transaction hex.
+   * assets to the wallet. `giftCardUtxo` is the UTxO sitting at the redeem
+   * script address (see `getGiftCardUtxo`). Returns the built, UNSIGNED
+   * transaction, as `createGiftCard` does.
    */
-  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<string> => {
-    const { utxos, walletAddress, collateral } = await this.getWalletInfoForTx();
-
+  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<BuiltTx> => {
     const inlineDatum = deserializeDatum<List>(
       giftCardUtxo.output.plutusData!,
     ).list;
     const paramTxHash = (inlineDatum[0] as BuiltinByteString).bytes;
-    const paramTxId = (inlineDatum[1] as Integer).int as number;
+    const paramTxId = Number((inlineDatum[1] as Integer).int);
     const tokenNameHex = (inlineDatum[2] as BuiltinByteString).bytes;
 
     const giftCardScript = this.giftCardCbor(tokenNameHex, paramTxHash, paramTxId);
     const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
     const redeemScript = this.redeemCbor(tokenNameHex, policyId);
 
-    const builder = await this.newTxBuilder();
-    const tx = await builder
-      .spendingPlutusScript(LANGUAGE_VERSION)
-      .txIn(
-        giftCardUtxo.input.txHash,
-        giftCardUtxo.input.outputIndex,
-        giftCardUtxo.output.amount,
-        giftCardUtxo.output.address,
-      )
-      .spendingReferenceTxInInlineDatumPresent()
-      .spendingReferenceTxInRedeemerValue("")
-      .txInScript(redeemScript)
-      .mintPlutusScript(LANGUAGE_VERSION)
-      .mint("-1", policyId, tokenNameHex)
-      .mintingScript(giftCardScript)
-      .mintRedeemerValue(mConStr1([]))
-      .changeAddress(walletAddress)
-      .txInCollateral(
-        collateral.input.txHash,
-        collateral.input.outputIndex,
-        collateral.output.amount,
-        collateral.output.address,
-      )
-      .selectUtxosFrom(utxos)
-      .complete();
-
-    return tx;
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: giftCardUtxo,
+          script: { code: redeemScript, version: LANGUAGE_VERSION },
+          redeemer: { data: "" },
+          label: "giftCard",
+        }),
+        mint.plutus({
+          script: { code: giftCardScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr1([]) },
+          assets: { [tokenNameHex]: -1n },
+        }),
+      ],
+      { payer: this.wallet },
+    );
   };
 
   /**
@@ -762,14 +698,8 @@ export class GiftCardContract {
    * output carrying an inline datum (the one locked at the redeem address).
    */
   getGiftCardUtxo = async (txHash: string): Promise<UTxO | undefined> => {
-    const utxos = await this.fetcher.fetchUTxOs(txHash);
+    const utxos = await this.provider.fetchUTxOs(txHash);
     return utxos.find((u) => u.output.plutusData !== undefined);
-  };
-
-  /** Sign an unsigned transaction with the wallet and submit it. Returns the tx hash. */
-  signAndSubmit = async (unsignedTx: string): Promise<string> => {
-    const signedTx = await this.wallet.signTx(unsignedTx);
-    return this.submitter.submitTx(signedTx);
   };
 }
 
@@ -777,10 +707,15 @@ export class GiftCardContract {
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { BlockfrostProvider, MeshWallet, YaciProvider } from "@meshsdk/core";
+import {
+  BlockfrostProvider,
+  customNetwork,
+  MeshWallet,
+  NetworkInput,
+  YaciProvider,
+} from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
-import { YaciProvider as CompatibleYaciProvider } from "./yaci-provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -874,17 +809,69 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
-      ? new CompatibleYaciProvider(config.url, config.adminUrl)
-      : new CompatibleYaciProvider(config.url);
+      ? new YaciProvider(config.url, config.adminUrl)
+      : new YaciProvider(config.url);
   }
   return new BlockfrostProvider(config.projectId);
+}
+
+// The default Yaci DevKit admin API, used to read the devnet genesis when
+// YACI_ADMIN_URL wasn't published to ../.env.
+const DEFAULT_YACI_ADMIN_URL = "http://localhost:10000";
+
+/**
+ * The network to build for. A public network is known by name; a local devnet
+ * is described from its live Shelley genesis, so the builder's slot clock
+ * matches the running devnet (which restarts with a new genesis). Read from
+ * the indexer's Blockfrost `/genesis` when it serves one, else from the Yaci
+ * DevKit admin API.
+ */
+export async function resolveNetwork(env: GiftCardEnv): Promise<NetworkInput> {
+  if (env.provider.kind !== "yaci") return env.network;
+
+  const indexer = env.provider.url.replace(/\/+$/, "");
+  const blockfrostGenesis = await fetch(`${indexer}/genesis`).catch(() => undefined);
+  if (blockfrostGenesis?.ok) {
+    const genesis = (await blockfrostGenesis.json()) as {
+      system_start: number;
+      slot_length: number;
+      epoch_length: number;
+      network_magic: number;
+    };
+    return customNetwork({
+      name: "devnet",
+      magic: genesis.network_magic,
+      systemStart: genesis.system_start * 1000, // seconds → milliseconds
+      slotLengthMs: genesis.slot_length * 1000,
+      epochLength: genesis.epoch_length,
+    });
+  }
+
+  const admin = (env.provider.adminUrl ?? DEFAULT_YACI_ADMIN_URL).replace(/\/+$/, "");
+  const response = await fetch(`${admin}/local-cluster/api/admin/devnet/genesis/shelley`);
+  if (!response.ok) {
+    throw new Error(`Fetching the devnet genesis failed: HTTP ${response.status}`);
+  }
+  const shelley = (await response.json()) as {
+    systemStart: string;
+    slotLength: number;
+    epochLength: number;
+    networkMagic: number;
+  };
+  return customNetwork({
+    name: "devnet",
+    magic: shelley.networkMagic,
+    systemStart: shelley.systemStart,
+    slotLengthMs: shelley.slotLength * 1000, // seconds → milliseconds
+    epochLength: shelley.epochLength,
+  });
 }
 
 /**
  * Wire up a provider (Yaci devnet or Blockfrost, per the environment), a
  * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. The wallet is initialized and ready to use.
- * Backend convenience; a frontend builds its own BrowserWallet and constructs
+ * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
  * GiftCardContract directly.
  */
 export async function createGiftCardContractFromEnv(options: {
@@ -895,6 +882,10 @@ export async function createGiftCardContractFromEnv(options: {
   provider: ChainProvider;
 }> {
   const { env } = options;
+  // The wallet and the contract share this one provider object on purpose:
+  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
+  // 10 s), and each transaction's submit() clears that cache, so the next
+  // build sees the UTxOs the last one spent as gone.
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
@@ -905,15 +896,13 @@ export async function createGiftCardContractFromEnv(options: {
   await wallet.init();
 
   const contract = new GiftCardContract({
-    fetcher: provider,
-    submitter: provider,
+    provider,
+    network: await resolveNetwork(env),
     wallet,
-    networkId: env.networkId,
   });
 
   return { contract, wallet, provider };
 }
-
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
  * wallet has something to spend. No-op on Blockfrost (use a pre-funded wallet
@@ -933,276 +922,6 @@ export async function topupOnDevnet(
   }
   return false;
 }
-
-=== off-chain/src/yaci-provider.ts ===
-import { YaciProvider as MeshYaciProvider } from "@meshsdk/core";
-
-type Evaluation = Awaited<ReturnType<MeshYaciProvider["evaluateTx"]>>;
-
-const tags = {
-  spend: "SPEND",
-  mint: "MINT",
-  certificate: "CERT",
-  publish: "CERT",
-  withdrawal: "REWARD",
-  reward: "REWARD",
-  vote: "VOTE",
-  propose: "PROPOSE",
-} as const;
-
-/**
- * Mesh's YaciProvider requires HTTP 202 for evaluation/submission, but Yaci Store 2.0.7
- * returns HTTP 200 to match Blockfrost. Keep both versions working until Mesh
- * accepts both statuses upstream. Also supplies the chain's cost models, which
- * Mesh's YaciProvider currently leaves unimplemented.
- */
-export class YaciProvider extends MeshYaciProvider {
-  private readonly apiUrl: string;
-
-  constructor(url: string, adminUrl?: string) {
-    super(url, adminUrl);
-    this.apiUrl = url.replace(/\/+$/, "");
-  }
-
-  override async fetchCostModels(epoch?: number): Promise<number[][]> {
-    const parameters = await this.get(`epochs/${epoch ?? "latest"}/parameters`);
-    // Preserve ledger language order and each model's parameter order. Named
-    // cost_models entries are not a substitute for the ordered raw arrays.
-    return ["PlutusV1", "PlutusV2", "PlutusV3"].map((language) => {
-      const model = parameters?.cost_models_raw?.[language];
-      if (
-        !Array.isArray(model) ||
-        model.length === 0 ||
-        !model.every((value: unknown) => Number.isSafeInteger(value))
-      ) {
-        throw new Error(`Yaci returned no valid cost model for ${language}`);
-      }
-      return model;
-    });
-  }
-
-  private async postTx(
-    endpoint: string,
-    txHex: string,
-    contentType: string,
-  ): Promise<string> {
-    const response = await fetch(`${this.apiUrl}/${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": contentType },
-      body: txHex,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = await response.text();
-    if (response.status !== 200 && response.status !== 202) {
-      throw new Error(`Yaci ${endpoint} failed (HTTP ${response.status}): ${body}`);
-    }
-    return body;
-  }
-
-  override async submitTx(txHex: string): Promise<string> {
-    const body = await this.postTx("tx/submit", txHex, "text/plain");
-    // Store returns a JSON string; older installations may return plain text.
-    const hash: unknown = body.trim().startsWith('"') ? JSON.parse(body) : body.trim();
-    if (typeof hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(hash)) {
-      throw new Error(`Yaci returned an invalid transaction hash: ${body}`);
-    }
-    return hash;
-  }
-
-  override async evaluateTx(txHex: string): Promise<Evaluation> {
-    const body = await this.postTx("utils/txs/evaluate", txHex, "application/cbor");
-    const data = JSON.parse(body);
-    const result = data?.result?.EvaluationResult;
-    if (!result || typeof result !== "object" || Array.isArray(result)) {
-      throw new Error(`Yaci returned no evaluation budgets: ${body}`);
-    }
-
-    return Object.entries(result).map(([key, value]) => {
-      const [purpose, index, extra] = key.split(":");
-      const tag = tags[purpose as keyof typeof tags];
-      const budget = value as { memory?: unknown; steps?: unknown } | null;
-      if (
-        !Object.hasOwn(tags, purpose) ||
-        !/^\d+$/.test(index ?? "") ||
-        !Number.isSafeInteger(Number(index)) ||
-        extra !== undefined ||
-        !budget ||
-        typeof budget.memory !== "number" ||
-        !Number.isSafeInteger(budget.memory) ||
-        budget.memory < 0 ||
-        typeof budget.steps !== "number" ||
-        !Number.isSafeInteger(budget.steps) ||
-        budget.steps < 0
-      ) {
-        throw new Error(`Yaci returned an invalid evaluation budget: ${key}`);
-      }
-      return {
-        tag,
-        index: Number(index),
-        budget: { mem: budget.memory, steps: budget.steps },
-      };
-    });
-  }
-}
-
-=== off-chain/src/yaci-provider.test.ts ===
-import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-
-import { createProvider } from "./node.js";
-
-const evaluation = {
-  type: "jsonwsp/response",
-  version: "1.0",
-  servicename: "ogmios",
-  methodname: "EvaluateTx",
-  result: {
-    EvaluationResult: {
-      "mint:0": { memory: 34914, steps: 11964079 },
-      "spend:1": { memory: 42000, steps: 13000000 },
-    },
-  },
-};
-
-describe("Yaci provider compatibility", () => {
-  let status: number;
-  let body: unknown;
-  let baseUrl: string;
-  let request: { method?: string; url?: string; type?: string; body: string };
-  const server = createServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    request = {
-      method: req.method,
-      url: req.url,
-      type: req.headers["content-type"],
-      body: Buffer.concat(chunks).toString(),
-    };
-    res.writeHead(status, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(body));
-  });
-
-  beforeAll(async () => {
-    await once(server.listen(0, "127.0.0.1"), "listening");
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
-  });
-
-  beforeEach(() => {
-    status = 200;
-    body = evaluation;
-  });
-
-  afterAll(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-      server.closeAllConnections();
-    });
-  });
-
-  it.each([undefined, 0, 42])("fetches ordered cost models for epoch %s", async (epoch) => {
-    body = {
-      cost_models_raw: {
-        PlutusV3: [30, -31, 32],
-        PlutusV1: [10, 11],
-        PlutusV2: [20, 21],
-      },
-    };
-    const provider = createProvider({ kind: "yaci", url: `${baseUrl}/` });
-    await expect(provider.fetchCostModels(epoch)).resolves.toEqual([
-      [10, 11], [20, 21], [30, -31, 32],
-    ]);
-    expect(request.method).toBe("GET");
-    expect(request.url).toBe(`/api/v1/epochs/${epoch ?? "latest"}/parameters`);
-  });
-
-  it.each([undefined, [], [1, "2"]])("rejects missing or malformed cost models: %j", async (model) => {
-    body = { cost_models_raw: { PlutusV1: [1], PlutusV2: [2], PlutusV3: model } };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.fetchCostModels()).rejects.toThrow(
-      "Yaci returned no valid cost model for PlutusV3",
-    );
-  });
-
-  it.each([200, 202])("accepts evaluation budgets with HTTP %i", async (code) => {
-    status = code;
-    const provider = createProvider({ kind: "yaci", url: `${baseUrl}/` });
-    await expect(provider.evaluateTx("84a700")).resolves.toEqual([
-      { tag: "MINT", index: 0, budget: { mem: 34914, steps: 11964079 } },
-      { tag: "SPEND", index: 1, budget: { mem: 42000, steps: 13000000 } },
-    ]);
-    expect(request).toEqual({
-      method: "POST",
-      url: "/api/v1/utils/txs/evaluate",
-      type: "application/cbor",
-      body: "84a700",
-    });
-  });
-
-  it.each([200, 202])("accepts a submitted transaction hash with HTTP %i", async (code) => {
-    status = code;
-    body = "65d9e40ff443d23d6d5d23c49ad8a041a27f6cc3c74bfbc5cb7f79923942d694";
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.submitTx("84a700")).resolves.toBe(body);
-    expect(request).toEqual({
-      method: "POST",
-      url: "/api/v1/tx/submit",
-      type: "text/plain",
-      body: "84a700",
-    });
-  });
-
-  it("rejects a successful response without a valid transaction hash", async () => {
-    body = { error: "submission failed" };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.submitTx("84a700")).rejects.toThrow(
-      "Yaci returned an invalid transaction hash",
-    );
-  });
-
-  it("preserves submission failures", async () => {
-    status = 400;
-    body = { error: "transaction rejected" };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.submitTx("84a700")).rejects.toThrow(
-      'Yaci tx/submit failed (HTTP 400): {"error":"transaction rejected"}',
-    );
-  });
-
-  it.each([400, 500])("preserves evaluation errors with HTTP %i", async (code) => {
-    status = code;
-    body = { error: "script validation failed" };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.evaluateTx("84a700")).rejects.toThrow(
-      `Yaci utils/txs/evaluate failed (HTTP ${code}): {"error":"script validation failed"}`,
-    );
-  });
-
-  it.each([200, 202])("rejects missing budgets even with HTTP %i", async (code) => {
-    status = code;
-    body = { result: { EvaluationFailure: { "mint:0": "validator failed" } } };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.evaluateTx("84a700")).rejects.toThrow(
-      "Yaci returned no evaluation budgets",
-    );
-  });
-
-  it.each([
-    { "unknown:0": { memory: 1, steps: 2 } },
-    { "mint:invalid": { memory: 1, steps: 2 } },
-    { "mint:0": { memory: -1, steps: 2 } },
-    { "mint:0": { memory: "34914", steps: 2 } },
-    { "mint:0": null },
-  ])("rejects malformed budgets: %j", async (result) => {
-    body = { result: { EvaluationResult: result } };
-    const provider = createProvider({ kind: "yaci", url: baseUrl });
-    await expect(provider.evaluateTx("84a700")).rejects.toThrow(
-      "Yaci returned an invalid evaluation budget",
-    );
-  });
-});
 
 === off-chain/src/index.ts ===
 // Library entry point. Re-exports the framework-agnostic core so the package
@@ -1283,10 +1002,10 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
-  const unsignedTx = await contract.createGiftCard(tokenName, [
-    { unit: "lovelace", quantity: lovelace },
-  ]);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
+  await built.sign(); // the wallet signs
+  await built.submit();
+  const { txHash } = built;
 
   console.log(`Gift card "${tokenName}" created.`);
   console.log(`  tx: ${txHash}`);
@@ -1305,8 +1024,10 @@ async function redeem(createTxHash: string): Promise<void> {
     );
   }
 
-  const unsignedTx = await contract.redeemGiftCard(giftCardUtxo);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.redeemGiftCard(giftCardUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
 
   console.log("Gift card redeemed; assets released to your wallet.");
   console.log(`  tx: ${txHash}`);
@@ -1377,10 +1098,9 @@ describe("GiftCard off-chain", () => {
       // No validators passed — the contract uses the bundled blueprint.
       const contract = new GiftCardContract({
         // Pure derivation does not touch these; cast for the offline test.
-        fetcher: undefined as never,
-        submitter: undefined as never,
+        provider: undefined as never,
         wallet: undefined as never,
-        networkId: 0,
+        network: "preview",
       });
 
       const scripts = contract.getScripts("hello world", SEED_UTXO);
@@ -1399,11 +1119,11 @@ describe("GiftCard off-chain", () => {
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet } from "@meshsdk/core";
+import { MeshWallet, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { YaciProvider } from "./yaci-provider.js";
+import { resolveNetwork } from "./node.js";
 
 // End-to-end integration test: a full mint→lock→redeem round-trip against a
 // real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
@@ -1510,30 +1230,31 @@ async function confirmed(
       (utxos) => utxos.length >= 2,
     );
 
-    const contract = new GiftCardContract({
-      fetcher: provider,
-      submitter: provider,
-      wallet,
+    const network = await resolveNetwork({
+      network: "preview",
       networkId: 0,
+      provider: { kind: "yaci", url: indexerUrl, adminUrl },
+      mnemonic: words,
     });
+    const contract = new GiftCardContract({ provider, network, wallet });
 
     // Create: mint a unique token and lock 5 ADA at the redeem script address.
-    const createTx = await contract.signAndSubmit(
-      await contract.createGiftCard("IntegrationGift", [
-        { unit: "lovelace", quantity: "5000000" },
-      ]),
-    );
-    await confirmed(provider, createTx);
+    const create = await contract.createGiftCard("IntegrationGift", {
+      lovelace: 5_000_000n,
+    });
+    await create.sign();
+    await create.submit();
+    await confirmed(provider, create.txHash);
 
-    const giftUtxo = await contract.getGiftCardUtxo(createTx);
+    const giftUtxo = await contract.getGiftCardUtxo(create.txHash);
     expect(giftUtxo, "the create tx should produce a gift-card UTxO").toBeDefined();
 
     // Redeem: burn the token and release the locked assets back to the wallet.
-    const redeemTx = await contract.signAndSubmit(
-      await contract.redeemGiftCard(giftUtxo!),
-    );
-    await confirmed(provider, redeemTx);
-    expect(redeemTx).toMatch(/^[0-9a-f]{64}$/);
+    const redeem = await contract.redeemGiftCard(giftUtxo!);
+    await redeem.sign();
+    await redeem.submit();
+    await confirmed(provider, redeem.txHash);
+    expect(redeem.txHash).toMatch(/^[0-9a-f]{64}$/);
   }, 180_000);
 });
 

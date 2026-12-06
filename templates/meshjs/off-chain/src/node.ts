@@ -1,10 +1,15 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { BlockfrostProvider, MeshWallet, YaciProvider } from "@meshsdk/core";
+import {
+  BlockfrostProvider,
+  customNetwork,
+  MeshWallet,
+  NetworkInput,
+  YaciProvider,
+} from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
-import { YaciProvider as CompatibleYaciProvider } from "./yaci-provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -98,17 +103,69 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
-      ? new CompatibleYaciProvider(config.url, config.adminUrl)
-      : new CompatibleYaciProvider(config.url);
+      ? new YaciProvider(config.url, config.adminUrl)
+      : new YaciProvider(config.url);
   }
   return new BlockfrostProvider(config.projectId);
+}
+
+// The default Yaci DevKit admin API, used to read the devnet genesis when
+// YACI_ADMIN_URL wasn't published to ../.env.
+const DEFAULT_YACI_ADMIN_URL = "http://localhost:10000";
+
+/**
+ * The network to build for. A public network is known by name; a local devnet
+ * is described from its live Shelley genesis, so the builder's slot clock
+ * matches the running devnet (which restarts with a new genesis). Read from
+ * the indexer's Blockfrost `/genesis` when it serves one, else from the Yaci
+ * DevKit admin API.
+ */
+export async function resolveNetwork(env: GiftCardEnv): Promise<NetworkInput> {
+  if (env.provider.kind !== "yaci") return env.network;
+
+  const indexer = env.provider.url.replace(/\/+$/, "");
+  const blockfrostGenesis = await fetch(`${indexer}/genesis`).catch(() => undefined);
+  if (blockfrostGenesis?.ok) {
+    const genesis = (await blockfrostGenesis.json()) as {
+      system_start: number;
+      slot_length: number;
+      epoch_length: number;
+      network_magic: number;
+    };
+    return customNetwork({
+      name: "devnet",
+      magic: genesis.network_magic,
+      systemStart: genesis.system_start * 1000, // seconds → milliseconds
+      slotLengthMs: genesis.slot_length * 1000,
+      epochLength: genesis.epoch_length,
+    });
+  }
+
+  const admin = (env.provider.adminUrl ?? DEFAULT_YACI_ADMIN_URL).replace(/\/+$/, "");
+  const response = await fetch(`${admin}/local-cluster/api/admin/devnet/genesis/shelley`);
+  if (!response.ok) {
+    throw new Error(`Fetching the devnet genesis failed: HTTP ${response.status}`);
+  }
+  const shelley = (await response.json()) as {
+    systemStart: string;
+    slotLength: number;
+    epochLength: number;
+    networkMagic: number;
+  };
+  return customNetwork({
+    name: "devnet",
+    magic: shelley.networkMagic,
+    systemStart: shelley.systemStart,
+    slotLengthMs: shelley.slotLength * 1000, // seconds → milliseconds
+    epochLength: shelley.epochLength,
+  });
 }
 
 /**
  * Wire up a provider (Yaci devnet or Blockfrost, per the environment), a
  * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. The wallet is initialized and ready to use.
- * Backend convenience; a frontend builds its own BrowserWallet and constructs
+ * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
  * GiftCardContract directly.
  */
 export async function createGiftCardContractFromEnv(options: {
@@ -119,6 +176,10 @@ export async function createGiftCardContractFromEnv(options: {
   provider: ChainProvider;
 }> {
   const { env } = options;
+  // The wallet and the contract share this one provider object on purpose:
+  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
+  // 10 s), and each transaction's submit() clears that cache, so the next
+  // build sees the UTxOs the last one spent as gone.
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
@@ -129,15 +190,13 @@ export async function createGiftCardContractFromEnv(options: {
   await wallet.init();
 
   const contract = new GiftCardContract({
-    fetcher: provider,
-    submitter: provider,
+    provider,
+    network: await resolveNetwork(env),
     wallet,
-    networkId: env.networkId,
   });
 
   return { contract, wallet, provider };
 }
-
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
  * wallet has something to spend. No-op on Blockfrost (use a pre-funded wallet
