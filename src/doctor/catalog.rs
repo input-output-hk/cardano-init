@@ -57,6 +57,11 @@ pub enum CatalogError {
     )]
     UpgradeWithoutInstall { dep: String, installer: String },
 
+    #[error(
+        "dep '{dep}' has a [cache] table but no `version = {{ npm = ... }}` probe to find it by"
+    )]
+    CacheWithoutNpm { dep: String },
+
     #[error("dep '{dep}' has an invalid command template for '{installer}': {source}")]
     InvalidTemplate {
         dep: String,
@@ -151,9 +156,36 @@ pub struct DepRecipe {
     pub upgrade: Vec<InstallMethod>,
     pub support: Vec<SupportLink>,
     pub version: VersionProbe,
-    /// A command to run after upgrading, chained onto every upgrade command
-    /// (e.g. refreshing components the dep downloaded itself).
-    pub after_upgrade: Option<String>,
+    /// Components the dep downloads and caches itself, which an upgrade
+    /// leaves behind.
+    pub cache: Option<CacheCheck>,
+}
+
+/// A dep's own download cache (e.g. the cardano-node Yaci DevKit keeps under
+/// `~/.yaci-cli`), and how to tell when it no longer matches the installed
+/// dep. Only for npm deps: the expected version is read from the package.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheCheck {
+    /// Re-downloads the cache. Chained onto every upgrade command, and the
+    /// fix when the cache is stale.
+    pub refresh: String,
+    /// The cached component's name, for the report (`cardano-node`).
+    pub component: String,
+    /// The version the installed dep wants.
+    pub expected: ExpectedVersion,
+    /// Reads the cached component's version: a command whose output's first
+    /// dotted version is taken. A leading `~/` is the home directory.
+    pub cached: Vec<String>,
+}
+
+/// `key` in a `key=value` file inside the dep's npm package. `file` is
+/// relative to the package; a `*` matches within one path segment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpectedVersion {
+    pub file: String,
+    pub key: String,
 }
 
 impl DepRecipe {
@@ -187,7 +219,7 @@ struct DepRecipeToml {
     support: Vec<SupportLink>,
     #[serde(default)]
     version: VersionProbe,
-    after_upgrade: Option<String>,
+    cache: Option<CacheCheck>,
 }
 
 impl DepRecipeToml {
@@ -213,6 +245,11 @@ impl DepRecipeToml {
                 installer: m.installer.to_string(),
             });
         }
+        if self.cache.is_some() && !matches!(self.version, VersionProbe::Npm(_)) {
+            return Err(CatalogError::CacheWithoutNpm {
+                dep: dep.to_string(),
+            });
+        }
         Ok(DepRecipe {
             binaries: self.binaries,
             docs: self.docs,
@@ -220,7 +257,7 @@ impl DepRecipeToml {
             upgrade,
             support: self.support,
             version: self.version,
-            after_upgrade: self.after_upgrade,
+            cache: self.cache,
         })
     }
 }
@@ -617,5 +654,25 @@ upgrade = [{ apt = "sudo apt install --only-upgrade -y foo" }]
             CatalogError::UpgradeWithoutInstall { dep, installer }
             if dep == "foo" && installer == "apt"
         ));
+    }
+
+    #[test]
+    fn yaci_devkit_declares_its_cache() {
+        let cat = DepCatalog::load().unwrap();
+        let cache = cat.get("yaci-devkit").unwrap().cache.as_ref().unwrap();
+        assert_eq!(cache.refresh, "yaci-devkit download --overwrite");
+        assert_eq!(cache.component, "cardano-node");
+        assert_eq!(cache.expected.key, "node.version");
+    }
+
+    #[test]
+    fn cache_without_npm_probe_is_load_error() {
+        let deps = format!(
+            "{FOO}[foo.cache]\nrefresh = \"foo fetch\"\ncomponent = \"bar\"\n\
+             expected = {{ file = \"v.properties\", key = \"bar.version\" }}\n\
+             cached = [\"~/.foo/bar\", \"--version\"]\n"
+        );
+        let err = DepCatalog::from_parts(&deps, "[fooup]\ndetect = [\"fooup\"]\n").unwrap_err();
+        assert!(matches!(err, CatalogError::CacheWithoutNpm { dep } if dep == "foo"));
     }
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::catalog::{DepCatalog, VersionProbe};
+use super::catalog::{CacheCheck, DepCatalog, VersionProbe};
 use super::installers::Installer;
 use super::{INFRA_DRIVER_ID, Requirement};
 use crate::contract;
@@ -52,6 +52,16 @@ pub struct Environment {
     /// Installed versions of the present deps with a version requirement, keyed
     /// by dep id. A dep whose version can't be read is absent.
     pub versions: HashMap<String, Version>,
+    /// The cache versions of the present deps with a `cache` check, keyed by
+    /// dep id. A dep whose versions can't both be read is absent.
+    pub caches: HashMap<String, CacheVersions>,
+}
+
+/// What a dep's download cache holds, and what the installed dep wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheVersions {
+    pub cached: Version,
+    pub expected: Version,
 }
 
 /// Detect the OS, available installers, which catalog/installer binaries are
@@ -83,6 +93,7 @@ pub fn detect_environment(catalog: &DepCatalog, required: &[Requirement]) -> Env
         installers,
         present_binaries,
         versions: detect_versions(catalog, required),
+        caches: detect_caches(catalog, required),
     }
 }
 
@@ -142,6 +153,103 @@ fn detect_versions(catalog: &DepCatalog, required: &[Requirement]) -> HashMap<St
     })
 }
 
+/// Read the cache versions of every `required` dep with a `cache` check that is
+/// on `PATH`. Deps whose versions can't both be read are left out.
+fn detect_caches(catalog: &DepCatalog, required: &[Requirement]) -> HashMap<String, CacheVersions> {
+    required
+        .iter()
+        .filter_map(|req| {
+            let recipe = catalog.get(&req.id)?;
+            let (check, VersionProbe::Npm(package)) = (recipe.cache.as_ref()?, &recipe.version)
+            else {
+                return None;
+            };
+            let bin = recipe.binaries.iter().find_map(|b| find_on_path(b))?;
+            let home = dirs::home_dir()?;
+            let versions = cache_versions(&bin, package, check, &home)?;
+            Some((req.id.clone(), versions))
+        })
+        .collect()
+}
+
+fn cache_versions(
+    bin: &Path,
+    package: &str,
+    check: &CacheCheck,
+    home: &Path,
+) -> Option<CacheVersions> {
+    let dir = npm_package_dir(bin, package)?;
+    let file = find_in_package(&dir, &check.expected.file)?;
+    let properties = std::fs::read_to_string(file).ok()?;
+    let expected = properties_value(&properties, &check.expected.key)?;
+    let expected = Version::parse(expected.split(['-', '+']).next()?)?;
+    let (program, args) = check.cached.split_first()?;
+    let program = match program.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(program),
+    };
+    if !program.is_file() {
+        // Nothing downloaded yet: the dep fetches the right versions on first use.
+        return None;
+    }
+    let cached = Version::find_in(&run_with_timeout(&program, args)?)?;
+    Some(CacheVersions { cached, expected })
+}
+
+/// `relative` (with `*` globs) inside the npm package at `dir`. A path under
+/// the package's own `node_modules/` is also looked up where npm may hoist it:
+/// the `node_modules` directory holding the package.
+fn find_in_package(dir: &Path, relative: &str) -> Option<PathBuf> {
+    glob_file(dir, relative).or_else(|| {
+        let rest = relative.strip_prefix("node_modules/")?;
+        let modules = dir.ancestors().find(|a| a.ends_with("node_modules"))?;
+        glob_file(modules, rest)
+    })
+}
+
+/// The first file matching `pattern` under `base`, where a `*` matches within
+/// one path segment. Candidates are tried in name order.
+fn glob_file(base: &Path, pattern: &str) -> Option<PathBuf> {
+    let Some((segment, rest)) = pattern.split_once('/') else {
+        return glob_segment(base, pattern)
+            .into_iter()
+            .find(|p| p.is_file());
+    };
+    glob_segment(base, segment)
+        .into_iter()
+        .find_map(|dir| glob_file(&dir, rest))
+}
+
+/// The entries of `base` matching one path `segment`, in name order.
+fn glob_segment(base: &Path, segment: &str) -> Vec<PathBuf> {
+    let Some((prefix, suffix)) = segment.split_once('*') else {
+        return vec![base.join(segment)];
+    };
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| {
+            n.len() >= prefix.len() + suffix.len() && n.starts_with(prefix) && n.ends_with(suffix)
+        })
+        .collect();
+    names.sort();
+    names.into_iter().map(|n| base.join(n)).collect()
+}
+
+/// The value of `key` in Java-properties-style `key=value` text.
+fn properties_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && !l.starts_with('!'))
+        .find_map(|l| {
+            let (k, v) = l.split_once(['=', ':'])?;
+            (k.trim() == key).then(|| v.trim())
+        })
+        .filter(|v| !v.is_empty())
+}
+
 fn installed_version(bin: &Path, probe: &VersionProbe) -> Option<Version> {
     match probe {
         VersionProbe::Args(args) => Version::find_in(&run_with_timeout(bin, args)?),
@@ -180,19 +288,26 @@ fn run_with_timeout(bin: &Path, args: &[String]) -> Option<String> {
 /// install symlinks into the package), or next to the bin dir (Windows shims,
 /// `<prefix>/lib/node_modules`).
 fn npm_package_version(bin: &Path, package: &str) -> Option<Version> {
+    let dir = npm_package_dir(bin, package)?;
+    package_json_version(&dir.join("package.json"), package)
+}
+
+/// The directory of npm package `package` behind its installed binary; see
+/// [`npm_package_version`].
+fn npm_package_dir(bin: &Path, package: &str) -> Option<PathBuf> {
     let real = std::fs::canonicalize(bin).ok()?;
     let bin_dir = bin.parent()?;
     let beside = [
         bin_dir.join("node_modules"),
         bin_dir.join("..").join("lib").join("node_modules"),
     ]
-    .map(|modules| modules.join(package).join("package.json"));
+    .map(|modules| modules.join(package));
 
     real.ancestors()
         .skip(1)
-        .map(|dir| dir.join("package.json"))
+        .map(Path::to_path_buf)
         .chain(beside)
-        .find_map(|manifest| package_json_version(&manifest, package))
+        .find(|dir| package_json_version(&dir.join("package.json"), package).is_some())
 }
 
 /// `version` from `manifest` when it is the `package.json` of `package`.
@@ -1031,5 +1146,97 @@ mod tests {
         let r = reconstruct(root, &registry());
         assert_eq!(r.selection.network, Network::Preview);
         assert!(r.low_confidence.contains(&"network"));
+    }
+
+    fn cache_check() -> CacheCheck {
+        CacheCheck {
+            refresh: "tool download --overwrite".to_string(),
+            component: "cardano-node".to_string(),
+            expected: super::super::catalog::ExpectedVersion {
+                file: "node_modules/@scope/tool-*/config/download.properties".to_string(),
+                key: "node.version".to_string(),
+            },
+            cached: vec![
+                "~/.tool/cardano-node/bin/cardano-node".to_string(),
+                "--version".to_string(),
+            ],
+        }
+    }
+
+    /// A global npm install of `@scope/tool` at `prefix`, its binary symlinked
+    /// into `bin/`, with the platform package nested (or, when `hoisted`,
+    /// beside it) holding `download.properties`.
+    fn npm_tool(prefix: &Path, hoisted: bool) -> PathBuf {
+        let modules = prefix.join("lib/node_modules");
+        let pkg = modules.join("@scope/tool");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(
+            pkg.join("package.json"),
+            r#"{ "name": "@scope/tool", "version": "0.12.0" }"#,
+        )
+        .unwrap();
+        fs::write(pkg.join("start.mjs"), "").unwrap();
+        let platform = if hoisted {
+            modules.join("@scope/tool-linux-x64")
+        } else {
+            pkg.join("node_modules/@scope/tool-linux-x64")
+        };
+        fs::create_dir_all(platform.join("config")).unwrap();
+        fs::write(
+            platform.join("config/download.properties"),
+            "# components\n#node.url=\nnode.version=11.0.1\nogmios.version=7.0.0\n",
+        )
+        .unwrap();
+        fs::create_dir_all(prefix.join("bin")).unwrap();
+        let bin = prefix.join("bin/tool");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(pkg.join("start.mjs"), &bin).unwrap();
+        #[cfg(not(unix))]
+        fs::write(&bin, "").unwrap();
+        bin
+    }
+
+    #[test]
+    fn properties_value_skips_comments_and_blanks() {
+        let text = "# node.version=1.0.0\n\nnode.version = 11.0.1\nempty=\n";
+        assert_eq!(properties_value(text, "node.version"), Some("11.0.1"));
+        assert_eq!(properties_value(text, "empty"), None);
+        assert_eq!(properties_value(text, "missing"), None);
+    }
+
+    #[test]
+    fn expected_file_found_nested_or_hoisted() {
+        for hoisted in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin = npm_tool(tmp.path(), hoisted);
+            let dir = npm_package_dir(&bin, "@scope/tool").unwrap();
+            let file = find_in_package(&dir, &cache_check().expected.file).unwrap();
+            assert!(file.ends_with("tool-linux-x64/config/download.properties"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_versions_compare_the_cached_binary_with_the_package() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = npm_tool(&tmp.path().join("prefix"), false);
+        let home = tmp.path().join("home");
+
+        // Nothing downloaded yet: nothing to compare.
+        assert!(cache_versions(&bin, "@scope/tool", &cache_check(), &home).is_none());
+
+        let node = home.join(".tool/cardano-node/bin/cardano-node");
+        fs::create_dir_all(node.parent().unwrap()).unwrap();
+        fs::write(
+            &node,
+            "#!/bin/sh\necho 'cardano-node 10.1.4 - linux-x86_64 - ghc-8.10'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let found = cache_versions(&bin, "@scope/tool", &cache_check(), &home).unwrap();
+        assert_eq!(found.cached.to_string(), "10.1.4");
+        assert_eq!(found.expected.to_string(), "11.0.1");
     }
 }
