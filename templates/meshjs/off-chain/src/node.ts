@@ -109,55 +109,42 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   return new BlockfrostProvider(config.projectId);
 }
 
-// The default Yaci DevKit admin API, used to read the devnet genesis when
-// YACI_ADMIN_URL wasn't published to ../.env.
-const DEFAULT_YACI_ADMIN_URL = "http://localhost:10000";
-
 /**
- * The network to build for. A public network is known by name; a local devnet
- * is described from its live Shelley genesis, so the builder's slot clock
- * matches the running devnet (which restarts with a new genesis). Read from
- * the indexer's Blockfrost `/genesis` when it serves one, else from the Yaci
- * DevKit admin API.
+ * The network to build for. A public network is known by name. A local
+ * devnet is described as a `customNetwork` with its own slot clock (it
+ * restarts with a new genesis): its slot length and epoch length from the
+ * indexer's `/genesis` when it serves one (else 1 s slots), and its start from
+ * the latest block's time and slot.
  */
-export async function resolveNetwork(env: GiftCardEnv): Promise<NetworkInput> {
+export async function resolveNetwork(
+  env: GiftCardEnv,
+  provider: ChainProvider,
+): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
 
-  const indexer = env.provider.url.replace(/\/+$/, "");
-  const blockfrostGenesis = await fetch(`${indexer}/genesis`).catch(() => undefined);
-  if (blockfrostGenesis?.ok) {
-    const genesis = (await blockfrostGenesis.json()) as {
-      system_start: number;
-      slot_length: number;
-      epoch_length: number;
-      network_magic: number;
-    };
-    return customNetwork({
-      name: "devnet",
-      magic: genesis.network_magic,
-      systemStart: genesis.system_start * 1000, // seconds → milliseconds
-      slotLengthMs: genesis.slot_length * 1000,
-      epochLength: genesis.epoch_length,
-    });
+  let slotLengthMs = 1000;
+  let epochLength = 432000;
+  let magic: number | undefined;
+  try {
+    const genesis = await provider.get("genesis");
+    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
+    if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
+    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
+  } catch {
+    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
   }
-
-  const admin = (env.provider.adminUrl ?? DEFAULT_YACI_ADMIN_URL).replace(/\/+$/, "");
-  const response = await fetch(`${admin}/local-cluster/api/admin/devnet/genesis/shelley`);
-  if (!response.ok) {
-    throw new Error(`Fetching the devnet genesis failed: HTTP ${response.status}`);
+  const block = await provider.get("blocks/latest");
+  const slot = Number(block?.slot);
+  const time = Number(block?.time);
+  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
+    throw new Error("The devnet returned no latest block to derive its slot timing");
   }
-  const shelley = (await response.json()) as {
-    systemStart: string;
-    slotLength: number;
-    epochLength: number;
-    networkMagic: number;
-  };
   return customNetwork({
     name: "devnet",
-    magic: shelley.networkMagic,
-    systemStart: shelley.systemStart,
-    slotLengthMs: shelley.slotLength * 1000, // seconds → milliseconds
-    epochLength: shelley.epochLength,
+    magic,
+    systemStart: time * 1000 - slot * slotLengthMs,
+    slotLengthMs,
+    epochLength,
   });
 }
 
@@ -191,7 +178,7 @@ export async function createGiftCardContractFromEnv(options: {
 
   const contract = new GiftCardContract({
     provider,
-    network: await resolveNetwork(env),
+    network: await resolveNetwork(env, provider),
     wallet,
   });
 

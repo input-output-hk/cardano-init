@@ -5,8 +5,9 @@ import {
   deserializeDatum,
   mConStr0,
   mConStr1,
+  networkConfig,
+  type NetworkInput,
   resolveScriptHash,
-  SLOT_CONFIG_NETWORK,
   type SlotConfig,
   type UTxO,
 } from "@meshsdk/core";
@@ -23,8 +24,8 @@ import {
 } from "@contracts-library/meshjs";
 
 import {
-  type ChainAccess,
   findSettingsUtxo,
+  type GiftCardProvider,
   type GiftCardWallet,
   getWalletInfoForTx,
   newTxBuilder,
@@ -61,6 +62,24 @@ export async function chainTime(fetcher: IFetcher): Promise<number> {
 
 /** Networks the contracts-library builders know the slot timing of. */
 export type SettingsNetwork = "preview" | "preprod" | "mainnet";
+
+/**
+ * What the contracts-library builders take for a network: a named one they
+ * know, and the slot clock to build validity ranges with. A devnet is named
+ * by its network id alone ("preview" for 0) and brings its own clock.
+ */
+function libraryNetwork(network: NetworkInput): {
+  network: SettingsNetwork;
+  slotConfig: SlotConfig;
+} {
+  const config = networkConfig(network);
+  const named = ["preview", "preprod", "mainnet"].includes(config.name)
+    ? (config.name as SettingsNetwork)
+    : config.networkId === 1
+      ? "mainnet"
+      : "preview";
+  return { network: named, slotConfig: config.slotConfig };
+}
 
 /**
  * Everything needed to re-derive a Settings instance: its one-shot seed UTxO,
@@ -181,17 +200,30 @@ async function walletKeyHash(wallet: GiftCardWallet): Promise<string> {
   return pubKeyHash;
 }
 
-export type SettingsInput = ChainAccess & {
+export type SettingsInput = {
+  /** Reads chain state, evaluates scripts, and submits. */
+  provider: GiftCardProvider;
+  /** The wallet that pays, signs, and holds the key that may change Settings. */
   wallet: GiftCardWallet;
-  /** 0 for testnets (preview/preprod), 1 for mainnet. */
-  networkId: number;
-  network: SettingsNetwork;
   /**
-   * Slot timing of the chain, for propose/apply validity ranges. Defaults to
-   * `network`'s; a local devnet has its own (see `fetchSlotConfig` in ./node.ts).
+   * "preview", "preprod", "mainnet", or a devnet's `customNetwork(...)` (see
+   * `resolveNetwork` in ./node.ts), whose slot clock the propose/apply
+   * validity ranges are built with.
    */
-  slotConfig?: SlotConfig;
+  network: NetworkInput;
 };
+
+/**
+ * Sign with the wallet and submit through it. A MeshWallet's submit clears
+ * the cache its UTxO reads go through, so the next transaction does not
+ * spend what this one spent. Returns the tx hash.
+ */
+export async function signAndSubmit(
+  wallet: GiftCardWallet,
+  unsignedTx: string,
+): Promise<string> {
+  return wallet.submitTx(await wallet.signTx(unsignedTx));
+}
 
 /**
  * Build the transaction that launches a new Settings instance owned by the
@@ -214,7 +246,7 @@ export async function launchSettings(
   };
 
   const unsignedTx = await buildLaunchTx({
-    txBuilder: await newTxBuilder(input),
+    txBuilder: newTxBuilder(input.provider),
     script: settingsScriptFor(deployment),
     seedUtxo: seed,
     datum: {
@@ -227,7 +259,7 @@ export async function launchSettings(
     changeAddress: walletAddress,
     collateralUtxo: collateral,
     applyAuth: { kind: "key", hash: authKeyHash },
-    network: input.network,
+    network: libraryNetwork(input.network).network,
   });
   return { unsignedTx, deployment };
 }
@@ -241,16 +273,12 @@ export class ProtocolSettings {
   constructor(input: SettingsInput & { deployment: SettingsDeployment }) {
     this.input = input;
     this.deployment = input.deployment;
-    this.ref = settingsRefFor(input.deployment, input.networkId);
-  }
-
-  private get slotConfig(): SlotConfig {
-    return this.input.slotConfig ?? SLOT_CONFIG_NETWORK[this.input.network];
+    this.ref = settingsRefFor(input.deployment, networkConfig(input.network).networkId);
   }
 
   /** The Settings UTxO and its decoded datum. */
   async fetch(): Promise<{ utxo: UTxO; state: SettingsState; datum: SettingsDatum }> {
-    const utxo = await findSettingsUtxo(this.input.fetcher, this.ref);
+    const utxo = await findSettingsUtxo(this.input.provider, this.ref);
     if (utxo === undefined) {
       throw new Error(
         `Settings UTxO not found at ${this.ref.address}. ` +
@@ -273,12 +301,12 @@ export class ProtocolSettings {
     paused: boolean,
     now?: number,
   ): Promise<{ unsignedTx: string; applyAfter: number }> {
-    now ??= await chainTime(this.input.fetcher);
+    now ??= await chainTime(this.input.provider);
     const { utxo, datum } = await this.fetch();
     const { utxos, walletAddress, collateral } = await getWalletInfoForTx(this.input.wallet);
-    const slotConfig = this.slotConfig;
+    const { network, slotConfig } = libraryNetwork(this.input.network);
     const unsignedTx = await buildProposeTx({
-      txBuilder: await newTxBuilder(this.input),
+      txBuilder: newTxBuilder(this.input.provider),
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,
       datum,
@@ -291,7 +319,7 @@ export class ProtocolSettings {
       proposeAuth: { kind: "key", hash: this.deployment.authKeyHash },
       applyDelay: this.deployment.applyDelay,
       ttlMs: PROPOSE_TTL_MS,
-      network: this.input.network,
+      network,
       customSlotConfig: slotConfig,
     });
     const { nextApply } = proposalTiming({
@@ -308,11 +336,12 @@ export class ProtocolSettings {
    * there is none, or if the chain has not reached its `applyAfter` time.
    */
   async apply(now?: number): Promise<string> {
-    now ??= await chainTime(this.input.fetcher);
+    now ??= await chainTime(this.input.provider);
     const { utxo, datum } = await this.fetch();
     const { utxos, walletAddress, collateral } = await getWalletInfoForTx(this.input.wallet);
+    const { network, slotConfig } = libraryNetwork(this.input.network);
     return buildApplyTx({
-      txBuilder: await newTxBuilder(this.input),
+      txBuilder: newTxBuilder(this.input.provider),
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,
       datum,
@@ -322,14 +351,12 @@ export class ProtocolSettings {
       changeAddress: walletAddress,
       collateralUtxo: collateral,
       applyAuth: { kind: "key", hash: this.deployment.authKeyHash },
-      network: this.input.network,
-      customSlotConfig: this.slotConfig,
+      network,
+      customSlotConfig: slotConfig,
     });
   }
 
   /** Sign an unsigned transaction with the wallet and submit it. Returns the tx hash. */
-  signAndSubmit = async (unsignedTx: string): Promise<string> => {
-    const signedTx = await this.input.wallet.signTx(unsignedTx);
-    return this.input.submitter.submitTx(signedTx);
-  };
+  signAndSubmit = (unsignedTx: string): Promise<string> =>
+    signAndSubmit(this.input.wallet, unsignedTx);
 }

@@ -112,12 +112,15 @@ async function confirmed(
       (utxos) => utxos.length >= 2,
     );
 
-    const network = await resolveNetwork({
-      network: "preview",
-      networkId: 0,
-      provider: { kind: "yaci", url: indexerUrl, adminUrl },
-      mnemonic: words,
-    });
+    const network = await resolveNetwork(
+      {
+        network: "preview",
+        networkId: 0,
+        provider: { kind: "yaci", url: indexerUrl, adminUrl },
+        mnemonic: words,
+      },
+      provider,
+    );
     const contract = new GiftCardContract({ provider, network, wallet });
 
     // Create: mint a unique token and lock 5 ADA at the redeem script address.

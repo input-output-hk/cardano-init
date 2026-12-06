@@ -6,12 +6,13 @@ import {
   type GiftCardEnv,
   loadDeployment,
   loadEnv,
+  resolveNetwork,
   saveDeployment,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
+import { launchSettings, signAndSubmit } from "./settings.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -107,14 +108,12 @@ async function settingsInit(applyDelay: number): Promise<void> {
   }
 
   const { unsignedTx, deployment } = await launchSettings({
-    fetcher: provider,
-    submitter: provider,
+    provider,
     wallet,
-    networkId: env.networkId,
-    network: env.network,
+    network: await resolveNetwork(env, provider),
     applyDelay,
   });
-  const txHash = await wallet.submitTx(await wallet.signTx(unsignedTx));
+  const txHash = await signAndSubmit(wallet, unsignedTx);
   await waitForTx(provider, txHash, address);
   saveDeployment(deployment);
 
@@ -163,10 +162,10 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
-  const unsignedTx = await contract.createGiftCard(tokenName, [
-    { unit: "lovelace", quantity: lovelace },
-  ]);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
+  await built.sign(); // the wallet signs
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, address);
 
   console.log(`Gift card "${tokenName}" created.`);
@@ -185,8 +184,10 @@ async function redeem(createTxHash: string): Promise<void> {
     );
   }
 
-  const unsignedTx = await contract.redeemGiftCard(giftCardUtxo);
-  const txHash = await contract.signAndSubmit(unsignedTx);
+  const built = await contract.redeemGiftCard(giftCardUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
   await waitForTx(provider, txHash, await wallet.getChangeAddress());
 
   console.log("Gift card redeemed; assets released to your wallet.");
