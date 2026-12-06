@@ -663,9 +663,9 @@ test fail_redeem_with_wrong_amount() fail {
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.1.0",
-    "@meshsdk/common": "^1.9.1",
-    "@meshsdk/core": "^1.9.1",
-    "@meshsdk/core-cst": "^1.9.1",
+    "@meshsdk/common": "1.9.1",
+    "@meshsdk/core": "1.9.1",
+    "@meshsdk/core-cst": "1.9.1",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {
@@ -703,6 +703,11 @@ test fail_redeem_with_wrong_amount() fail {
 # Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
 # the Settings protocol's pause flag
 # Part of snap-project
+#
+# @meshsdk/* is pinned to exactly 1.9.1 in package.json: from 1.9.2, MeshWallet
+# caches the wallet's UTxOs for 10 s, so a transaction built right after
+# another one spends UTxOs that one already spent ("Unknown transaction input").
+# Re-run the devnet integration test before bumping it.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet

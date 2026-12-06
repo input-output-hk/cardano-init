@@ -1,6 +1,11 @@
 # Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
 # the Settings protocol's pause flag
 # Part of {{ project_name }}
+#
+# @meshsdk/* is pinned to exactly 1.9.1 in package.json: from 1.9.2, MeshWallet
+# caches the wallet's UTxOs for 10 s, so a transaction built right after
+# another one spends UTxOs that one already spent ("Unknown transaction input").
+# Re-run the devnet integration test before bumping it.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet
