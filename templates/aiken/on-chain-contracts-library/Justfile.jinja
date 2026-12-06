@@ -1,0 +1,20 @@
+# On-chain component (Aiken + contracts-library, beta)
+# Part of {{ project_name }}
+#
+# The Settings validator the gift card reads is not built here: it ships
+# precompiled in @contracts-library/meshjs. Deploy and update it from the
+# off-chain component (from the project root):
+#   just -f {{ off_chain.dir if has_off_chain else "off-chain" }}/Justfile settings-init
+#   just -f {{ off_chain.dir if has_off_chain else "off-chain" }}/Justfile pause
+#   just -f {{ off_chain.dir if has_off_chain else "off-chain" }}/Justfile unpause
+
+build:
+    @aiken build
+    @cp -f plutus.json ../{{ blueprint_path }}
+
+test:
+    @aiken check
+
+clean:
+    @rm -rf build/
+    @rm -f plutus.json

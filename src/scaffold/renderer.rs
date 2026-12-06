@@ -120,6 +120,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 
@@ -250,6 +251,7 @@ mod tests {
             network,
             nix,
             spec: true,
+            contracts_library: false,
         }
     }
 
@@ -259,6 +261,23 @@ mod tests {
             "aiken_only",
             &sel(vec![a(Role::OnChain, "aiken")], Network::Preview, false),
         );
+    }
+
+    #[test]
+    fn snapshot_aiken_meshjs_contracts_library() {
+        // `--contracts-library` swaps both components for their beta variants
+        // and adds the Settings sections to spec/ and AGENTS.md.
+        let mut s = sel(
+            vec![
+                a(Role::OnChain, "aiken"),
+                a(Role::OffChain, "meshjs"),
+                a(Role::Devnet, "yaci"),
+            ],
+            Network::Preview,
+            false,
+        );
+        s.contracts_library = true;
+        assert_snapshot("aiken_meshjs_contracts_library", &s);
     }
 
     #[test]

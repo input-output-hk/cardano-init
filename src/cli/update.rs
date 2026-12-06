@@ -125,6 +125,9 @@ fn finish_update(
     if new.assignments.is_empty() {
         return Err(CliError::NoRolesSelected);
     }
+    if new.contracts_library {
+        super::oneshot::check_contracts_library(&new.assignments, registry)?;
+    }
     if !flags.allow_experimental {
         super::experimental_gate(new, registry)?;
     }
@@ -220,6 +223,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 
@@ -364,6 +368,39 @@ mod tests {
         finish_update(&root, &old, &new, &flags, &reg(), false).expect("dry-run is Ok");
 
         assert!(!root.join("off-chain").exists());
+    }
+
+    // ----- contracts-library: on/off-chain stay locked across updates -----
+
+    fn contracts_library_project() -> Selection {
+        let mut s = sel(vec![a(Role::OnChain, "aiken"), a(Role::OffChain, "meshjs")]);
+        s.contracts_library = true;
+        s
+    }
+
+    #[test]
+    fn contracts_library_refuses_other_off_chain() {
+        let old = contracts_library_project();
+        let new = update::apply(&old, &update::Mutation::Add(a(Role::OffChain, "lucid")));
+        let flags = UpdateFlags {
+            dry_run: true,
+            ..UpdateFlags::default()
+        };
+        let err = finish_update(Path::new("."), &old, &new, &flags, &reg(), true).unwrap_err();
+        assert_eq!(err.code(), "contracts_library_conflict");
+    }
+
+    #[test]
+    fn contracts_library_allows_other_roles() {
+        let old = contracts_library_project();
+        let (_tmp, root) = scaffolded(&old);
+        let new = update::apply(&old, &update::Mutation::Add(a(Role::Devnet, "yaci")));
+        assert!(new.contracts_library);
+        let flags = UpdateFlags {
+            dry_run: true,
+            ..UpdateFlags::default()
+        };
+        finish_update(&root, &old, &new, &flags, &reg(), true).expect("devnet can be added");
     }
 
     // ----- no-op guard: identical selection -----

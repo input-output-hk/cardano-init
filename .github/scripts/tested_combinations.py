@@ -32,6 +32,9 @@ def combination(flags, names):
     """A readable label for a row's flags, e.g. "Aiken + MeshJS"."""
     args = shlex.split(flags)
     roles = {}
+    if "--contracts-library" in args:
+        # The flag fills on-chain and off-chain itself.
+        roles = {"--on-chain": names["aiken"], "--off-chain": names["meshjs"]}
     for flag, value in zip(args, args[1:]):
         if flag in ("--on-chain", "--off-chain", "--fullstack"):
             roles[flag] = names[value]
@@ -42,6 +45,8 @@ def combination(flags, names):
         label = " + ".join(parts)
         if len(parts) == 1:
             label += " (on-chain only)" if "--on-chain" in roles else " (off-chain only)"
+    if "--contracts-library" in args:
+        label += ", with `--contracts-library` (beta)"
     if "--nix" in args:
         label += ", with `--nix`"
     return label

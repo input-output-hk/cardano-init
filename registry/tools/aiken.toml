@@ -21,3 +21,6 @@ detect = ["aiken.toml"]
 
 [roles.on-chain]
 template = "aiken/on-chain"
+# Beta (`--contracts-library`): the gift card gated by the contracts-library
+# Settings protocol. Off the shared gift-card ABI, so only MeshJS consumes it.
+contracts_library = "aiken/on-chain-contracts-library"

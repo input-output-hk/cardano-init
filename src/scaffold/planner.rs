@@ -337,12 +337,14 @@ fn components<'r>(
             continue;
         }
 
-        let template = tool
+        let role_cfg = tool
             .roles
             .get(&assignment.role)
-            .ok_or_else(|| role_mismatch(assignment))?
-            .template
-            .as_str();
+            .ok_or_else(|| role_mismatch(assignment))?;
+        let template = match &role_cfg.contracts_library {
+            Some(variant) if selection.contracts_library => variant.as_str(),
+            _ => role_cfg.template.as_str(),
+        };
 
         if assignment.role == Role::Infrastructure {
             match infra_template {
@@ -423,6 +425,7 @@ mod tests {
             network: Network::Preview,
             nix: false,
             spec: true,
+            contracts_library: false,
         }
     }
 
@@ -751,7 +754,7 @@ mod tests {
                 .roles
                 .values()
                 .chain(&tool.fullstack)
-                .map(|cfg| &cfg.template);
+                .flat_map(|cfg| std::iter::once(&cfg.template).chain(&cfg.contracts_library));
             for template in templates {
                 let manifest =
                     read_manifest(template).unwrap_or_else(|e| panic!("tool '{}': {e}", tool.id));
@@ -847,7 +850,9 @@ mod tests {
         let mut templates: BTreeMap<&str, &str> = BTreeMap::new();
         for tool in reg.all_tools() {
             for cfg in tool.roles.values().chain(&tool.fullstack) {
-                templates.entry(&cfg.template).or_insert(&tool.id);
+                for template in std::iter::once(&cfg.template).chain(&cfg.contracts_library) {
+                    templates.entry(template).or_insert(&tool.id);
+                }
             }
         }
 

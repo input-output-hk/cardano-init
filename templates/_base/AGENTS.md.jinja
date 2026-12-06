@@ -43,22 +43,22 @@ These invariants are what let the components compose. Preserve them in any chang
 ├── AGENTS.md / CLAUDE.md       # This guidance
 ├── .env                        # Shared connection vars (the .env seam)
 {%- if has_fullstack %}
-├── {{ fullstack.dir }}/                  # {{ fullstack.tool_name }} — fullstack: on-chain + off-chain in one build
+├── {{ fullstack.dir }}/{{ " " * (27 - fullstack.dir|length) }}# {{ fullstack.tool_name }} — fullstack: on-chain + off-chain in one build
 {%- endif %}
 {%- if has_on_chain %}
-├── {{ on_chain.dir }}/                  # {{ on_chain.tool_name }} — validators / smart-contract logic (produces the blueprint)
+├── {{ on_chain.dir }}/{{ " " * (27 - on_chain.dir|length) }}# {{ on_chain.tool_name }} — validators / smart-contract logic (produces the blueprint)
 {%- endif %}
 {%- if has_off_chain %}
-├── {{ off_chain.dir }}/                 # {{ off_chain.tool_name }} — transaction building & submission
+├── {{ off_chain.dir }}/{{ " " * (27 - off_chain.dir|length) }}# {{ off_chain.tool_name }} — transaction building & submission
 {%- endif %}
 {%- if has_infra %}
 ├── infra/                      # Infrastructure services (via cardano-up)
 {%- endif %}
 {%- if has_devnet %}
-├── {{ devnet.dir }}/                     # {{ devnet.tool_name }} — local throwaway chain
+├── {{ devnet.dir }}/{{ " " * (27 - devnet.dir|length) }}# {{ devnet.tool_name }} — local throwaway chain
 {%- endif %}
 {%- if has_formal_methods %}
-├── {{ formal_methods.dir }}/          # {{ formal_methods.tool_name }} — specification & verification
+├── {{ formal_methods.dir }}/{{ " " * (27 - formal_methods.dir|length) }}# {{ formal_methods.tool_name }} — specification & verification
 {%- endif %}
 {%- if has_blueprint %}
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
@@ -143,6 +143,10 @@ Specification & verification. `just verify` runs the checks; it is part of the a
 ## The worked example
 
 Every generated project ships the **same** worked example — a **gift card**: a one-shot minting policy that mints a unique token gated by a specific UTxO, plus a `redeem` validator that releases a locked gift when the token is burned. On- and off-chain sides share the same parameter ABI through the blueprint, which is why the project builds and its tests pass out of the box. Use it as the template for real logic; replace it, don't accrete around it.{% if spec %} Its human-readable specification, when present, is under [`spec/`](spec/).{% endif %}
+{%- if contracts_library %}
+
+This project was generated with `--contracts-library` (**beta**): the `redeem` validator also reads a Settings UTxO from the [contracts-library](https://github.com/input-output-hk/contracts-library) as a reference input and refuses to release a gift card while its `pause_protocol` flag is `True`. On-chain it uses the `input-output-hk/contracts-library-aiken` package; off-chain it drives Settings through `@contracts-library/meshjs` (`just settings-init`, `just pause`, `just unpause` in `{{ off_chain.dir if has_off_chain else "off-chain" }}/`). The Settings validator is **not** in `blueprint/plutus.json`: it ships precompiled in `@contracts-library/meshjs`, so don't look for it in (or add it to) the on-chain component. Another off-chain tool could read this blueprint, but it would have to compile Settings from `contracts-library-aiken` and write the Settings and gift-card transactions itself. The library is pre-release and not audited; keep the Aiken and npm package versions pinned and bump them together, and expect breaking changes between v0.x releases.
+{%- endif %}
 
 ## Cardano knowledge: use cardano-dev-skills
 
