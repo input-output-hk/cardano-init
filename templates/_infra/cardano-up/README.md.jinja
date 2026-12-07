@@ -17,6 +17,7 @@ selected are managed together as a single cardano-up **context** named
 ```sh
 just -f infra/Justfile dev      # provision the stack and write ../.env (long-running)
 just -f infra/Justfile clean    # stop the stack (chain data is preserved)
+just -f infra/Justfile teardown # remove the stack and its chain data
 ```
 
 `dev` creates/uses the `{{ infra_context_name }}` context, installs the

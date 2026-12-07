@@ -38,7 +38,16 @@ dev:
     @echo "Stack '{{ infra_context_name }}' is up. Connection details written to ../.env."
 
 # Stop the stack's containers. Chain data is preserved (no re-sync next time);
-# for a full teardown run `cardano-up uninstall <pkg> --context {{ infra_context_name }}`.
+# run `just teardown` for a full teardown.
 clean:
     @cardano-up down --context {{ infra_context_name }}
     @echo "Stopped the '{{ infra_context_name }}' stack."
+
+# Remove the stack entirely: uninstalls every provider, deletes its chain data,
+# and deletes the cardano-up context. The next `just dev` re-provisions from
+# scratch (full re-sync) on the network in ../.env — the way to switch networks.
+# cardano-up refuses to delete its *active* context; `just dev` never selects it,
+# so this only fails if you ran `cardano-up context select {{ infra_context_name }}`.
+teardown:
+    @cardano-up context delete -f {{ infra_context_name }}
+    @echo "Removed the '{{ infra_context_name }}' stack and its chain data."
