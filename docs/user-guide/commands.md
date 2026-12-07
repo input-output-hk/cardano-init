@@ -131,8 +131,8 @@ Every week, CI runs each install command that `doctor` can suggest and checks th
 Some install scripts ask a question before they install anything. CI runs these commands unchanged and answers as follows:
 
 - `curl -sSfL https://get-ghcup.haskell.org | sh` is run with `BOOTSTRAP_HASKELL_NONINTERACTIVE=1`, ghcup's unattended mode.
-- `curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.6 sh` is run with `BOOTSTRAP_HASKELL_NONINTERACTIVE=1`, ghcup's unattended mode.
-- `curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.8 sh` is run with `BOOTSTRAP_HASKELL_NONINTERACTIVE=1`, ghcup's unattended mode.
+- `curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.6.7 sh` is run with `BOOTSTRAP_HASKELL_NONINTERACTIVE=1`, ghcup's unattended mode.
+- `curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.8.4 sh` is run with `BOOTSTRAP_HASKELL_NONINTERACTIVE=1`, ghcup's unattended mode.
 - `curl -sSfL https://sh.rustup.rs | sh` is run on a terminal, answering its prompt with the default (proceed with the standard installation).
 <!-- installer-coverage:end -->
 

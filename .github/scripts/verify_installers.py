@@ -58,6 +58,20 @@ _EXPR = re.compile(
     re.VERBOSE,
 )
 
+# A pin lookup: `{{ {'9.6': '9.6.7'}[version] | default(version or 'x') }}`
+# renders the table's value for the pin, else the pin, else the fallback.
+_LOOKUP = re.compile(
+    r"""
+    \{\{\s*
+    \{(?P<table>[^{}]*)\}\[version\]
+    \s*\|\s*default\(\s*version
+    (?:\s+or\s+(?P<q>['"])(?P<fallback>[^'"]*)(?P=q))?
+    \s*\)\s*\}\}
+    """,
+    re.VERBOSE,
+)
+_LOOKUP_ENTRY = re.compile(r"""['"]([^'"]+)['"]\s*:\s*['"]([^'"]*)['"]""")
+
 # The package or script URL a command acts on, per installer that needs it.
 _TARGET = {
     "brew": re.compile(r"^brew install (\S+)$"),
@@ -168,7 +182,11 @@ def render(template: str, version: str) -> str:
             value = value.replace(m["old"], m["new"])
         return value or m["fallback"] or ""
 
-    out = _EXPR.sub(expr, template)
+    def lookup(m: re.Match) -> str:
+        table = dict(_LOOKUP_ENTRY.findall(m["table"]))
+        return table.get(version, version) or m["fallback"] or ""
+
+    out = _EXPR.sub(expr, _LOOKUP.sub(lookup, template))
     if "{{" in out or "{%" in out:
         raise ValueError(f"unsupported template syntax in {template!r}")
     return out.strip()

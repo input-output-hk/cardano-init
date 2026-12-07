@@ -385,6 +385,26 @@ mod tests {
         assert_eq!(aiken.install[1].installer, "nix");
     }
 
+    /// ghcup only installs exact releases, so a line pin maps to its point
+    /// release; other pins pass through and no pin means ghcup's recommended.
+    #[test]
+    fn ghcup_gets_an_exact_ghc_release() {
+        let cat = DepCatalog::load().unwrap();
+        let curl = &cat.get("ghc").unwrap().install[0];
+        assert_eq!(curl.installer, "curl");
+        let ghcup = |pin: Option<&str>| {
+            let cmd = curl.render(pin.and_then(VersionReq::parse).as_ref());
+            cmd.split_whitespace()
+                .find_map(|w| w.strip_prefix("BOOTSTRAP_HASKELL_GHC_VERSION="))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(ghcup(Some("9.6")), "9.6.7");
+        assert_eq!(ghcup(Some("9.8")), "9.8.4");
+        assert_eq!(ghcup(Some("9.12.2")), "9.12.2");
+        assert_eq!(ghcup(None), "recommended");
+    }
+
     #[test]
     fn templates_render_with_and_without_version() {
         let cat = DepCatalog::load().unwrap();
