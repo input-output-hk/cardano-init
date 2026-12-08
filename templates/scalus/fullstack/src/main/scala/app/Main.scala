@@ -59,7 +59,7 @@ private val ExampleTokenName = "Gift Card"
 }
 
 /** Start the gift-card REST API, choosing the network from the shared `../.env` (see
-  * AppCtx.fromEnv): a local devnet if one is running, otherwise Blockfrost.
+  * AppCtx.fromEnv): a local devnet if one is running, otherwise Demeter.
   */
 @main def start(): Unit = {
     Logging.configure()

@@ -305,6 +305,8 @@ dotenv.config({ path: "../.env" });
 const indexerUrl = process.env.INDEXER_URL; // set → a local endpoint is up
 ```
 
+The public fallback for Blockfrost-API tools is [Demeter](https://demeter.run)'s Blockfrost-compatible API (hosted Blockfrost is discontinued). Read the key from `DEMETER_API_KEY` and build the URL from it and `CARDANO_NETWORK`: `https://<key>.cardano-<network>.blockfrost-m1.demeter.run/api/v0`. Demeter authenticates by the key in the hostname; it ignores the `project_id` header.
+
 If your off-chain tool talks a specific wire protocol (Blockfrost, TRP, UTxORPC), declare it with `consumes` in `[compat]` (see [Declaring provider compatibility](#declaring-provider-compatibility-compat)) so an incompatible provider pairing is caught before generation. A tool that bundles its own devnet (and reads no `.env` endpoint) instead sets `self_contained_devnet = true`.
 
 **Fullstack tools** (a `[fullstack]` template, rendered into `protocol/`) must satisfy the on-chain contract from the fused component: `build` **writes `../blueprint/plutus.json`**, and the component reads/writes `../.env` like an off-chain consumer. Internally it may link its on-chain and off-chain halves directly (shared types, no blueprint round-trip); the blueprint file is written for the *other* roles (devnet/formal/infra), which still consume it. The three mandatory Justfile targets (`build`/`test`/`clean`) apply, and `dev` is optional as usual.

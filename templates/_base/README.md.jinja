@@ -49,7 +49,7 @@ just clean    # Remove build artifacts
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
 {%- if has_off_chain %}
 
-When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to a public provider (Blockfrost). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
+When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to Demeter's Blockfrost-compatible API (needs `DEMETER_API_KEY`). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 {%- endif %}
 {%- endif %}
 {%- if has_fullstack %}
@@ -129,7 +129,7 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK={{ network }}
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
 {%- if has_infra %}
 
 The infrastructure stack provisions a **local** chain for the network named in `.env`. If you change `CARDANO_NETWORK` after the stack is already running, the existing `cardano-up` context keeps its original network — tear it down (this deletes its chain data) and bring it back up to re-provision:

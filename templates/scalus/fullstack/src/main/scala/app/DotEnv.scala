@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.*
   * Values are gathered from the given files (first occurrence of a key wins) and then overlaid with
   * the real process environment, which always takes precedence. The shared `../.env` carries
   * `CARDANO_NETWORK` and the connection details (`INDEXER_URL`, ...); the gitignored `.env.local`
-  * carries secrets (`BLOCKFROST_API_KEY`, `MNEMONIC`). This reader never names the tool that wrote
+  * carries secrets (`DEMETER_API_KEY`, `MNEMONIC`). This reader never names the tool that wrote
   * `../.env` — it only reads the standard keys.
   */
 object DotEnv {

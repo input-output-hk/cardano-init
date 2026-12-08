@@ -29,6 +29,10 @@ const BLAZE_NETWORKS = {
 } as const satisfies Record<string, NetworkName>;
 export type Network = keyof typeof BLAZE_NETWORKS;
 
+// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
+const demeterUrl = (network: Network, apiKey: string) =>
+  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
 // seam — this code never names the tool that wrote it:
@@ -38,11 +42,12 @@ export type Network = keyof typeof BLAZE_NETWORKS;
 //     config and a faucet that funds wallets.
 //   • INDEXER_URL + OGMIOS_URL → Kupo (INDEXER_URL) + Ogmios: a Kupmios provider.
 //   • INDEXER_URL alone → a local Blockfrost-compatible endpoint (e.g. Dingo).
-//   • INDEXER_URL absent → public Blockfrost, which needs BLOCKFROST_PROJECT_ID.
+//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
+//     DEMETER_API_KEY.
 export type ProviderConfig =
   | { kind: "yaci"; baseUrl: string; adminUrl: string }
   | { kind: "kupmios"; kupoUrl: string; ogmiosUrl: string }
-  | { kind: "blockfrost"; baseUrl?: string; projectId: string };
+  | { kind: "blockfrost"; baseUrl: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -63,8 +68,8 @@ const trimSlash = (url: string) => url.replace(/\/+$/, "");
  * in `process.env`.
  *
  * Connecting to a local endpoint (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Blockfrost (INDEXER_URL absent): requires BLOCKFROST_PROJECT_ID
- * and MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
+ * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
+ * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
  * default preview).
  */
 export function loadEnv(
@@ -84,20 +89,21 @@ export function loadEnv(
   if (!(network in BLAZE_NETWORKS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local endpoint (INDEXER_URL) wins over Blockfrost.
+  // The connection seam: a local endpoint (INDEXER_URL) wins over Demeter.
   let provider: ProviderConfig;
   if (indexerUrl && adminUrl) {
     provider = { kind: "yaci", baseUrl: indexerUrl, adminUrl };
   } else if (indexerUrl && ogmiosUrl) {
     provider = { kind: "kupmios", kupoUrl: indexerUrl, ogmiosUrl };
   } else if (indexerUrl) {
-    // A local Blockfrost-compatible API ignores the project id.
-    provider = { kind: "blockfrost", baseUrl: indexerUrl, projectId: "local" };
+    provider = { kind: "blockfrost", baseUrl: indexerUrl };
   } else {
-    const projectId = process.env.BLOCKFROST_PROJECT_ID ?? "";
-    if (!projectId)
-      missing.push("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
-    provider = { kind: "blockfrost", projectId };
+    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
+    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+    provider = {
+      kind: "blockfrost",
+      baseUrl: demeterUrl(network in BLAZE_NETWORKS ? network : "preview", apiKey),
+    };
   }
 
   // A signing wallet is needed in every mode.
@@ -109,7 +115,8 @@ export function loadEnv(
 
 /**
  * Blaze's `Blockfrost` provider always targets blockfrost.io. This subclass
- * points it at any Blockfrost-compatible base URL (Yaci Store, Dingo, …), and
+ * points it at any Blockfrost-compatible base URL (Yaci Store, Dingo, Demeter,
+ * …), and
  * optionally overrides the slot config (a devnet has its own genesis).
  *
  * Blaze joins every path as `${url}/path` except the protocol parameters
@@ -182,9 +189,7 @@ export async function createProvider(
         await Unwrapped.Ogmios.new(toWebSocketUrl(provider.ogmiosUrl)),
       );
     case "blockfrost":
-      return provider.baseUrl
-        ? new LocalBlockfrost({ baseUrl: provider.baseUrl, network })
-        : new Blockfrost({ network, projectId: provider.projectId });
+      return new LocalBlockfrost({ baseUrl: provider.baseUrl, network });
   }
 }
 

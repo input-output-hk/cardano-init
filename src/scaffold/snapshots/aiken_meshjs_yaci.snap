@@ -82,7 +82,7 @@ just clean    # Remove build artifacts
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
 
-When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to a public provider (Blockfrost). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
+When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to Demeter's Blockfrost-compatible API (needs `DEMETER_API_KEY`). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
 ## On-chain: Aiken
 
@@ -117,7 +117,7 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
 
 === AGENTS.md ===
 # AGENTS.md — snap-project
@@ -591,7 +591,7 @@ dev: _install
 
 # Create a gift card: mint a token and lock <lovelace> at the script address.
 # Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Blockfrost (needs BLOCKFROST_PROJECT_ID). Needs MNEMONIC either way — see
+# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
 # .env.example.
 create token lovelace: _install
     npx tsx src/cli.ts create {{token}} {{lovelace}}
@@ -611,13 +611,14 @@ clean:
 
 # Where transactions go is decided by ../.env, not here:
 #   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's `just dev`) → that
-#     devnet is used and BLOCKFROST_PROJECT_ID is NOT needed.
-#   • INDEXER_URL absent → Blockfrost is used and BLOCKFROST_PROJECT_ID below
+#     devnet is used and DEMETER_API_KEY is NOT needed.
+#   • INDEXER_URL absent → Demeter is used and DEMETER_API_KEY below
 #     is required.
 
-# Blockfrost project id for your target network — https://blockfrost.io
+# Demeter API key for your target network (Demeter's Blockfrost-compatible
+# API; one key per network) — https://demeter.run
 # Only needed when NOT using a local devnet.
-BLOCKFROST_PROJECT_ID=
+DEMETER_API_KEY=
 
 # Mnemonic (space-separated words) of the wallet that funds and signs txs.
 # Required in both modes. Use a throwaway test wallet — never commit a real seed
@@ -988,20 +989,24 @@ import { GiftCardContract } from "./contract.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
+// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
+const demeterUrl = (network: Network, apiKey: string) =>
+  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
 // seam — this code never names the tool that wrote it:
 //
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no Blockfrost project
-//     id is needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → talk to a public provider (Blockfrost), which needs
-//     BLOCKFROST_PROJECT_ID.
+//     YaciProvider against its Blockfrost-compatible API; no API key is
+//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
+//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
+//     DEMETER_API_KEY.
 export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; projectId: string };
+  | { kind: "blockfrost"; url: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -1021,8 +1026,8 @@ export type EnvResult =
  * already set in `process.env`.
  *
  * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Blockfrost (INDEXER_URL absent): requires BLOCKFROST_PROJECT_ID
- * and MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
+ * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
+ * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
  * default preview).
  */
 export function loadEnv(
@@ -1040,16 +1045,18 @@ export function loadEnv(
   if (!(network in NETWORK_IDS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Blockfrost.
+  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
-    const projectId = process.env.BLOCKFROST_PROJECT_ID ?? "";
-    if (!projectId)
-      missing.push("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
-    provider = { kind: "blockfrost", projectId };
+    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
+    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+    provider = {
+      kind: "blockfrost",
+      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+    };
   }
 
   // A signing wallet is needed in both modes.
@@ -1075,7 +1082,8 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  return new BlockfrostProvider(config.projectId);
+  // A URL (not a project id) selects Mesh's custom-endpoint mode.
+  return new BlockfrostProvider(config.url);
 }
 
 /**
@@ -1118,7 +1126,7 @@ export async function resolveNetwork(
 }
 
 /**
- * Wire up a provider (Yaci devnet or Blockfrost, per the environment), a
+ * Wire up a provider (Yaci devnet or Demeter, per the environment), a
  * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. The wallet is initialized and ready to use.
  * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
@@ -1155,7 +1163,7 @@ export async function createGiftCardContractFromEnv(options: {
 }
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Blockfrost (use a pre-funded wallet
+ * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
  * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
  * devnet's `just dev`.
  *
@@ -1603,7 +1611,7 @@ YACI_ADMIN_URL=http://localhost:10000
 
 Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
 devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider such as Blockfrost. Nothing about the off-chain code is
+public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
 Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
 interface contract's connection seam, owned by whichever component provisions a
 local endpoint.

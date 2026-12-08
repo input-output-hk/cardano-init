@@ -2,7 +2,7 @@ package app
 
 import scalus.uplc.builtin.ByteString
 import scalus.cardano.address.{Address, Network}
-import scalus.cardano.ledger.CardanoInfo
+import scalus.cardano.ledger.{CardanoInfo, SlotConfig}
 import scalus.utils.await
 
 import scala.concurrent.duration.*
@@ -30,7 +30,7 @@ given sttp.client4.Backend[scala.concurrent.Future] = DefaultFutureBackend()
   * @param cardanoInfo
   *   protocol parameters and network configuration
   * @param provider
-  *   blockchain data provider (Blockfrost or a local devnet)
+  *   blockchain data provider (Demeter or a local devnet)
   * @param account
   *   HD wallet account for address derivation
   * @param signer
@@ -57,9 +57,9 @@ object AppCtx {
       * The choice of network is driven entirely by `../.env` and `.env.local`; this code never
       * names the tool that wrote the connection details:
       *   - `INDEXER_URL` set (a local devnet is up, e.g. Yaci DevKit's `just dev`) -> connect to
-      *     that devnet with its built-in test wallet; no Blockfrost key needed.
-      *   - `INDEXER_URL` absent -> Blockfrost, using `BLOCKFROST_API_KEY` + `MNEMONIC` and
-      *     `CARDANO_NETWORK` (preview | preprod | mainnet; default preview).
+      *     that devnet with its built-in test wallet; no API key needed.
+      *   - `INDEXER_URL` absent -> Demeter's Blockfrost-compatible API, using `DEMETER_API_KEY` +
+      *     `MNEMONIC` and `CARDANO_NETWORK` (preview | preprod | mainnet; default preview).
       *
       * @param tokenName
       *   name for the gift-card token
@@ -71,11 +71,11 @@ object AppCtx {
         get("INDEXER_URL") match
             case Some(_) => yaciDevKit(tokenName)
             case None =>
-                val apiKey = get("BLOCKFROST_API_KEY").getOrElse(
+                val apiKey = get("DEMETER_API_KEY").getOrElse(
                   sys.error(
                     "No local devnet is running (INDEXER_URL is unset in ../.env) and " +
-                        "BLOCKFROST_API_KEY is not set. Either start a devnet " +
-                        "(e.g. `just -f devnet/Justfile dev`) or set BLOCKFROST_API_KEY + " +
+                        "DEMETER_API_KEY is not set. Either start a devnet " +
+                        "(e.g. `just -f devnet/Justfile dev`) or set DEMETER_API_KEY + " +
                         "MNEMONIC in .env.local (see .env.example)."
                   )
                 )
@@ -86,17 +86,21 @@ object AppCtx {
                 apply(network, mnemonic, apiKey, tokenName)
     }
 
-    /** Creates an AppCtx for a public network (mainnet / preprod / preview) using Blockfrost. */
+    /** Creates an AppCtx for a public network (mainnet / preprod / preview) using Demeter's
+      * Blockfrost-compatible API, which authenticates by the key in the hostname.
+      */
     def apply(
         network: String,
         mnemonic: String,
-        blockfrostApiKey: String,
+        demeterApiKey: String,
         tokenName: String
     )(using Ed25519Signer): AppCtx = {
-        val provider = network match
-            case "mainnet" => BlockfrostProvider.mainnet(blockfrostApiKey).await(30.seconds)
-            case "preprod" => BlockfrostProvider.preprod(blockfrostApiKey).await(30.seconds)
-            case _         => BlockfrostProvider.preview(blockfrostApiKey).await(30.seconds)
+        val (name, net, slotConfig) = network match
+            case "mainnet" => ("mainnet", Network.Mainnet, SlotConfig.mainnet)
+            case "preprod" => ("preprod", Network.Testnet, SlotConfig.preprod)
+            case _         => ("preview", Network.Testnet, SlotConfig.preview)
+        val url = s"https://$demeterApiKey.cardano-$name.blockfrost-m1.demeter.run/api/v0"
+        val provider = BlockfrostProvider.create(demeterApiKey, url, net, slotConfig).await(30.seconds)
 
         val account = HdAccount.fromMnemonic(mnemonic)
 

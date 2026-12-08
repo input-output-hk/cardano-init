@@ -6,7 +6,7 @@ import scalus.crypto.ed25519.given
 private val ExampleTokenName = "Gift Card"
 
 /** Start the gift-card REST API, choosing the network from the shared `../.env` (see
-  * AppCtx.fromEnv): a local devnet if one is running, otherwise Blockfrost.
+  * AppCtx.fromEnv): a local devnet if one is running, otherwise Demeter.
   *
   * The validators are loaded from `../blueprint/plutus.json` (produced by whichever on-chain tool
   * fills the on-chain role), so build an on-chain component first.
