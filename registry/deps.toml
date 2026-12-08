@@ -121,8 +121,10 @@ upgrade = [{ brew = "brew upgrade cabal-install" }, { apt = "sudo apt install --
 binaries = ["ghc"]
 docs = "https://www.haskell.org/ghcup/"
 # Only methods that can install a chosen line: brew and apt match neither Plinth's
-# 9.6 nor Plutarch's 9.8.
-install = [{ curl = "curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION={{ version or 'recommended' }} sh" }, { nix = "nix profile install nixpkgs#haskell.compiler.ghc{{ version | replace('.', '') or '96' }}" }]
+# 9.6 nor Plutarch's 9.8. ghcup needs an exact release (since 0.2.7 it no longer
+# expands `9.6` to the latest 9.6.x), so each line maps to its newest point
+# release; bump these when GHC ships a new one. Any other pin passes through.
+install = [{ curl = "curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION={{ {'9.6': '9.6.7', '9.8': '9.8.4'}[version] | default(version or 'recommended') }} sh" }, { nix = "nix profile install nixpkgs#haskell.compiler.ghc{{ version | replace('.', '') or '96' }}" }]
 # Nix won't install a GHC next to another one.
 upgrade = [{ nix = "nix profile remove ghc96 ghc98 && nix profile install nixpkgs#haskell.compiler.ghc{{ version | replace('.', '') or '96' }}" }]
 support = [

@@ -859,7 +859,7 @@ mod tests {
         };
         assert_eq!(
             commands(&["curl"]),
-            ["curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.8 sh"]
+            ["curl -sSfL https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_GHC_VERSION=9.8.4 sh"]
         );
         assert_eq!(
             commands(&["nix"]),
