@@ -35,7 +35,7 @@ YACI_ADMIN_URL=http://localhost:10000
 
 Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
 devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider such as Blockfrost. Nothing about the off-chain code is
+public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
 Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
 interface contract's connection seam, owned by whichever component provisions a
 local endpoint.

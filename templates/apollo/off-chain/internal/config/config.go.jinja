@@ -9,7 +9,8 @@
 //     indexer (a local Yaci DevKit devnet, or Dingo). No project id needed.
 //   - OGMIOS_URL: Ogmios, with Kupo at INDEXER_URL for UTxO queries.
 //   - DOLOS_GRPC_URL: Dolos over UTxO RPC.
-//   - none of the above: public Blockfrost, which needs BLOCKFROST_PROJECT_ID.
+//   - none of the above: Demeter's Blockfrost-compatible API, which needs
+//     DEMETER_API_KEY.
 package config
 
 import (
@@ -30,7 +31,6 @@ import (
 	"github.com/Salvionied/apollo/v2/backend/blockfrost"
 	"github.com/Salvionied/apollo/v2/backend/ogmios"
 	"github.com/Salvionied/apollo/v2/backend/utxorpc"
-	"github.com/Salvionied/apollo/v2/constants"
 	"github.com/blinklabs-io/bursa"
 	"github.com/joho/godotenv"
 
@@ -46,17 +46,18 @@ const (
 	Indexer    ProviderKind = "indexer"    // Blockfrost-compatible local indexer (Yaci, Dingo)
 	Kupmios    ProviderKind = "kupmios"    // Ogmios + Kupo
 	UtxoRPC    ProviderKind = "utxorpc"    // Dolos
-	Blockfrost ProviderKind = "blockfrost" // public Blockfrost
+	Blockfrost ProviderKind = "blockfrost" // Demeter's Blockfrost-compatible API
 )
 
 // Provider says how to reach the chain.
 type Provider struct {
 	Kind ProviderKind
-	// URL is the indexer, Blockfrost, Ogmios, or UTxO RPC endpoint.
+	// URL is the indexer, Demeter, Ogmios, or UTxO RPC endpoint.
 	URL string
 	// KupoURL is set for Kupmios.
 	KupoURL string
-	// ProjectID is the Blockfrost project id (public Blockfrost only).
+	// ProjectID is the Demeter API key (Demeter only). Demeter authenticates by
+	// the key in URL's hostname and ignores the project_id header.
 	ProjectID string
 	// AdminURL is the Yaci DevKit admin API, used for the devnet faucet.
 	AdminURL string
@@ -81,10 +82,12 @@ func (e *MissingError) Error() string {
 	return "missing configuration: " + strings.Join(e.Settings, ", ") + " (see .env.example)"
 }
 
-var blockfrostURLs = map[string]string{
-	"preview": constants.BlockfrostBaseUrlPreview,
-	"preprod": constants.BlockfrostBaseUrlPreprod,
-	"mainnet": constants.BlockfrostBaseUrlMainnet,
+var networks = map[string]bool{"preview": true, "preprod": true, "mainnet": true}
+
+// demeterURL is Demeter's Blockfrost-compatible API for a network, authenticated
+// by the key in the hostname.
+func demeterURL(network, apiKey string) string {
+	return fmt.Sprintf("https://%s.cardano-%s.blockfrost-m1.demeter.run/api/v0", apiKey, network)
 }
 
 // EnvFiles are the dotenv files Lookup reads, relative to the off-chain
@@ -137,7 +140,7 @@ func Resolve(get func(key string) string) (Env, error) {
 	if network == "" {
 		network = "preview"
 	}
-	if _, ok := blockfrostURLs[network]; !ok {
+	if !networks[network] {
 		missing = append(missing, "CARDANO_NETWORK (one of preview|preprod|mainnet)")
 	}
 	networkID := uint8(0)
@@ -160,9 +163,10 @@ func Resolve(get func(key string) string) (Env, error) {
 	case dolosURL != "":
 		p = Provider{Kind: UtxoRPC, URL: dolosURL}
 	default:
-		p = Provider{Kind: Blockfrost, URL: blockfrostURLs[network], ProjectID: get("BLOCKFROST_PROJECT_ID")}
-		if p.ProjectID == "" {
-			missing = append(missing, "BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)")
+		key := get("DEMETER_API_KEY")
+		p = Provider{Kind: Blockfrost, URL: demeterURL(network, key), ProjectID: key}
+		if key == "" {
+			missing = append(missing, "DEMETER_API_KEY (or start a local devnet: INDEXER_URL)")
 		}
 	}
 

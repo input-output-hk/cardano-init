@@ -9,8 +9,8 @@
 #
 # Where transactions go is decided by the shared ../.env (see .env.example):
 #   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's `just dev`) → that
-#     devnet, with its built-in test wallet. No Blockfrost key needed.
-#   • INDEXER_URL absent → Blockfrost (needs BLOCKFROST_API_KEY + MNEMONIC).
+#     devnet, with its built-in test wallet. No API key needed.
+#   • INDEXER_URL absent → Demeter (needs DEMETER_API_KEY + MNEMONIC).
 
 # Compile the Scala sources and write the CIP-57 blueprint to ../{{ blueprint_path }}.
 build:
@@ -22,7 +22,7 @@ test:
     @sbt test
 
 # Run the gift-card REST API against whatever ../.env points at (local devnet or
-# Blockfrost). Swagger UI at http://localhost:8088/docs. Long-running: Ctrl-C.
+# Demeter). Swagger UI at http://localhost:8088/docs. Long-running: Ctrl-C.
 dev:
     sbt "runMain app.start"
 

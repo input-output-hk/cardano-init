@@ -6,24 +6,37 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from pycardano import Address, Network
 
-from giftcard.env import ConfigError, LocalBlockfrostContext, load_env, wallet_from_mnemonic
+from giftcard.env import (
+    ConfigError,
+    LocalBlockfrostContext,
+    demeter_url,
+    load_env,
+    wallet_from_mnemonic,
+)
 
 
 def test_env_requires_a_mnemonic(monkeypatch):
-    for key in ("MNEMONIC", "INDEXER_URL", "CARDANO_NETWORK", "BLOCKFROST_PROJECT_ID"):
+    for key in ("MNEMONIC", "INDEXER_URL", "CARDANO_NETWORK", "DEMETER_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(ConfigError) as error:
         load_env(files=[])
     assert "MNEMONIC" in error.value.missing
-    assert any(key.startswith("BLOCKFROST_PROJECT_ID") for key in error.value.missing)
+    assert any(key.startswith("DEMETER_API_KEY") for key in error.value.missing)
     assert "MNEMONIC" in str(error.value)
 
 
-def test_local_endpoint_needs_no_blockfrost_project(monkeypatch, mnemonic):
+def test_local_endpoint_needs_no_demeter_key(monkeypatch, mnemonic):
     monkeypatch.setenv("MNEMONIC", mnemonic)
     monkeypatch.setenv("INDEXER_URL", "http://localhost:8080/api/v1/")
-    monkeypatch.delenv("BLOCKFROST_PROJECT_ID", raising=False)
+    monkeypatch.delenv("DEMETER_API_KEY", raising=False)
     assert load_env(files=[]).indexer_url == "http://localhost:8080/api/v1"
+
+
+def test_demeter_url_puts_the_key_in_the_hostname():
+    assert (
+        demeter_url("preprod", "key123")
+        == "https://key123.cardano-preprod.blockfrost-m1.demeter.run/api/v0"
+    )
 
 
 @pytest.fixture

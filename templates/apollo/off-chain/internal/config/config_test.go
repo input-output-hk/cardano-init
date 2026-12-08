@@ -35,9 +35,9 @@ func TestResolveProvider(t *testing.T) {
 			want: Provider{Kind: UtxoRPC, URL: "http://localhost:50051"},
 		},
 		{
-			name: "public blockfrost",
-			vars: map[string]string{"BLOCKFROST_PROJECT_ID": "preview123"},
-			want: Provider{Kind: Blockfrost, URL: blockfrostURLs["preview"], ProjectID: "preview123"},
+			name: "demeter",
+			vars: map[string]string{"DEMETER_API_KEY": "key123"},
+			want: Provider{Kind: Blockfrost, URL: "https://key123.cardano-preview.blockfrost-m1.demeter.run/api/v0", ProjectID: "key123"},
 		},
 	}
 	for _, tt := range tests {
@@ -94,7 +94,7 @@ func TestResolveReportsEveryMissingSetting(t *testing.T) {
 	if !errors.As(err, &missing) {
 		t.Fatalf("err = %v, want a *MissingError", err)
 	}
-	want := []string{"BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)", "MNEMONIC"}
+	want := []string{"DEMETER_API_KEY (or start a local devnet: INDEXER_URL)", "MNEMONIC"}
 	if !slices.Equal(missing.Settings, want) {
 		t.Errorf("missing = %q, want %q", missing.Settings, want)
 	}

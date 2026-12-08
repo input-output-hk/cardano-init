@@ -75,7 +75,7 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
 
 === AGENTS.md ===
 # AGENTS.md — snap-project
@@ -313,7 +313,7 @@ YACI_ADMIN_URL=http://localhost:10000
 
 Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
 devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider such as Blockfrost. Nothing about the off-chain code is
+public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
 Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
 interface contract's connection seam, owned by whichever component provisions a
 local endpoint.

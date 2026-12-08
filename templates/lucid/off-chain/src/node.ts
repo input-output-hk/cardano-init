@@ -27,11 +27,9 @@ const LUCID_NETWORKS = {
 } as const satisfies Record<string, LucidNetwork>;
 export type Network = keyof typeof LUCID_NETWORKS;
 
-const BLOCKFROST_BASE_URLS: Record<Network, string> = {
-  preview: "https://cardano-preview.blockfrost.io/api/v0",
-  preprod: "https://cardano-preprod.blockfrost.io/api/v0",
-  mainnet: "https://cardano-mainnet.blockfrost.io/api/v0",
-};
+// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
+const demeterUrl = (network: Network, apiKey: string) =>
+  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
 
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
@@ -42,7 +40,8 @@ const BLOCKFROST_BASE_URLS: Record<Network, string> = {
 //     config and a faucet that funds wallets.
 //   • INDEXER_URL + OGMIOS_URL → Kupo (INDEXER_URL) + Ogmios: a Kupmios provider.
 //   • INDEXER_URL alone → a local Blockfrost-compatible endpoint (e.g. Dingo).
-//   • INDEXER_URL absent → public Blockfrost, which needs BLOCKFROST_PROJECT_ID.
+//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
+//     DEMETER_API_KEY.
 export type ProviderConfig =
   | { kind: "yaci"; baseUrl: string; adminUrl: string }
   | { kind: "kupmios"; kupoUrl: string; ogmiosUrl: string }
@@ -70,8 +69,8 @@ const trimSlash = (url: string) => url.replace(/\/+$/, "");
  * in `process.env`.
  *
  * Connecting to a local endpoint (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Blockfrost (INDEXER_URL absent): requires BLOCKFROST_PROJECT_ID
- * and MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
+ * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
+ * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
  * default preview).
  */
 export function loadEnv(
@@ -91,7 +90,7 @@ export function loadEnv(
   if (!(network in LUCID_NETWORKS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local endpoint (INDEXER_URL) wins over Blockfrost.
+  // The connection seam: a local endpoint (INDEXER_URL) wins over Demeter.
   let provider: ProviderConfig;
   if (indexerUrl && adminUrl) {
     provider = { kind: "yaci", baseUrl: indexerUrl, adminUrl };
@@ -101,13 +100,13 @@ export function loadEnv(
     // A local Blockfrost-compatible API ignores the project id.
     provider = { kind: "blockfrost", baseUrl: indexerUrl, projectId: "local" };
   } else {
-    const projectId = process.env.BLOCKFROST_PROJECT_ID ?? "";
-    if (!projectId)
-      missing.push("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
+    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
+    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
-      baseUrl: BLOCKFROST_BASE_URLS[network in LUCID_NETWORKS ? network : "preview"],
-      projectId,
+      baseUrl: demeterUrl(network in LUCID_NETWORKS ? network : "preview", apiKey),
+      // Demeter authenticates by hostname; the project_id header is ignored.
+      projectId: apiKey,
     };
   }
 

@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 
 import requests
-from blockfrost import ApiUrls, BlockFrostApi
+from blockfrost import BlockFrostApi
 from dotenv import load_dotenv
 from pycardano import (
     Address,
@@ -18,11 +18,12 @@ from pycardano import (
     Network,
 )
 
-BLOCKFROST_URLS = {
-    "preview": ApiUrls.preview.value,
-    "preprod": ApiUrls.preprod.value,
-    "mainnet": ApiUrls.mainnet.value,
-}
+NETWORKS = ("preview", "preprod", "mainnet")
+
+
+def demeter_url(network: str, api_key: str) -> str:
+    """Demeter's Blockfrost-compatible API, authenticated by the key in the hostname."""
+    return f"https://{api_key}.cardano-{network}.blockfrost-m1.demeter.run/api/v0"
 
 _COMPONENT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILES = (
@@ -42,16 +43,16 @@ class ConfigError(Exception):
 class GiftCardEnv:
     """How to reach the chain, decided by the shared ../.env connection seam.
 
-    `indexer_url` set means a local Blockfrost-compatible API; otherwise public
-    Blockfrost, which needs `blockfrost_project_id`. `yaci_admin_url` set means
-    that API is a Yaci devnet with a faucet.
+    `indexer_url` set means a local Blockfrost-compatible API; otherwise
+    Demeter's Blockfrost-compatible API, which needs `demeter_api_key`.
+    `yaci_admin_url` set means that API is a Yaci devnet with a faucet.
     """
 
     network: str
     mnemonic: str
     indexer_url: str = ""
     yaci_admin_url: str = ""
-    blockfrost_project_id: str = ""
+    demeter_api_key: str = ""
 
     @property
     def cardano_network(self) -> Network:
@@ -71,14 +72,14 @@ def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
 
     network = read("CARDANO_NETWORK") or "preview"
     indexer_url = read("INDEXER_URL").rstrip("/")
-    project_id = read("BLOCKFROST_PROJECT_ID")
+    api_key = read("DEMETER_API_KEY")
     mnemonic = read("MNEMONIC")
 
     missing = []
-    if network not in BLOCKFROST_URLS:
+    if network not in NETWORKS:
         missing.append("CARDANO_NETWORK (one of preview|preprod|mainnet)")
-    if not indexer_url and not project_id:
-        missing.append("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)")
+    if not indexer_url and not api_key:
+        missing.append("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)")
     if not mnemonic:
         missing.append("MNEMONIC")
     if missing:
@@ -89,7 +90,7 @@ def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
         mnemonic=mnemonic,
         indexer_url=indexer_url,
         yaci_admin_url=read("YACI_ADMIN_URL").rstrip("/"),
-        blockfrost_project_id=project_id,
+        demeter_api_key=api_key,
     )
 
 
@@ -97,7 +98,8 @@ class LocalBlockfrostContext(BlockFrostChainContext):
     """A Blockfrost context for any Blockfrost-compatible base URL.
 
     The stock context always appends the `/v0` API version, but a local
-    INDEXER_URL such as Yaci Store's `/api/v1` is already complete. It also lists
+    INDEXER_URL such as Yaci Store's `/api/v1` (or Demeter's `/api/v0`) is
+    already complete. It also lists
     UTxOs without a page size, and the client stops gathering pages at the first
     one shorter than 100, so a server whose default page is smaller (Yaci Store's
     is 10) would hide the rest.
@@ -117,11 +119,8 @@ class LocalBlockfrostContext(BlockFrostChainContext):
 
 
 def create_context(env: GiftCardEnv) -> ChainContext:
-    if env.indexer_url:
-        return LocalBlockfrostContext(env.indexer_url, env.cardano_network)
-    return BlockFrostChainContext(
-        env.blockfrost_project_id, base_url=BLOCKFROST_URLS[env.network]
-    )
+    url = env.indexer_url or demeter_url(env.network, env.demeter_api_key)
+    return LocalBlockfrostContext(url, env.cardano_network)
 
 
 @dataclass(frozen=True)

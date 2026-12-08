@@ -29,7 +29,7 @@ status: _bundle
 
 # Create a gift card: mint a token and lock <lovelace> at the script address.
 # Submits to the local endpoint configured in ../.env if there is one, else to
-# Blockfrost (needs BLOCKFROST_PROJECT_ID). Needs MNEMONIC either way — see
+# Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
 # .env.example.
 create token lovelace: _bundle
     go run ./cmd/giftcard create {{ "{{token}}" }} {{ "{{lovelace}}" }}

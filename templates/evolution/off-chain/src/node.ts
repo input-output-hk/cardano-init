@@ -22,11 +22,9 @@ const CHAINS = { preview, preprod, mainnet } as const;
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof CHAINS;
 
-const BLOCKFROST_BASE_URLS: Record<Network, string> = {
-  preview: "https://cardano-preview.blockfrost.io/api/v0",
-  preprod: "https://cardano-preprod.blockfrost.io/api/v0",
-  mainnet: "https://cardano-mainnet.blockfrost.io/api/v0",
-};
+// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
+const demeterUrl = (network: Network, apiKey: string) =>
+  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
 
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
@@ -34,9 +32,10 @@ const BLOCKFROST_BASE_URLS: Record<Network, string> = {
 //
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Yaci serves a
 //     Blockfrost-compatible API, so we point Evolution's Blockfrost provider at
-//     it; no Blockfrost project id is needed, and the devnet's faucet
+//     it; no API key is needed, and the devnet's faucet
 //     (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → talk to Blockfrost, which needs BLOCKFROST_PROJECT_ID.
+//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
+//     DEMETER_API_KEY.
 export type ProviderConfig =
   | { kind: "yaci"; baseUrl: string; adminUrl?: string }
   | { kind: "blockfrost"; baseUrl: string; projectId: string };
@@ -59,8 +58,8 @@ export type EnvResult =
  * already set in `process.env`.
  *
  * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Blockfrost (INDEXER_URL absent): requires BLOCKFROST_PROJECT_ID
- * and MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
+ * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
+ * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
  * default preview).
  */
 export function loadEnv(
@@ -78,7 +77,7 @@ export function loadEnv(
   if (!(network in CHAINS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Blockfrost.
+  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
@@ -93,13 +92,13 @@ export function loadEnv(
       adminUrl: adminUrl || undefined,
     };
   } else {
-    const projectId = process.env.BLOCKFROST_PROJECT_ID ?? "";
-    if (!projectId)
-      missing.push("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
+    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
+    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
-      baseUrl: BLOCKFROST_BASE_URLS[network in CHAINS ? network : "preview"],
-      projectId,
+      baseUrl: demeterUrl(network in CHAINS ? network : "preview", apiKey),
+      // Demeter authenticates by hostname; the project_id header is ignored.
+      projectId: apiKey,
     };
   }
 
@@ -231,7 +230,7 @@ export function installYaciStoreFetchShim(): void {
  *
  * Async because the Yaci path fetches the devnet's live genesis to build a
  * matching `Chain` (and installs the Yaci Store response shim). The public
- * Blockfrost path uses the static network chain and resolves immediately.
+ * Demeter path uses the static network chain and resolves immediately.
  */
 export async function createProviderClient(
   env: Pick<GiftCardEnv, "network" | "provider">,
@@ -267,7 +266,7 @@ export async function createClient(env: GiftCardEnv): Promise<Client.SigningClie
 }
 
 /**
- * Wire up a provider (Yaci devnet or Blockfrost, per the environment), a
+ * Wire up a provider (Yaci devnet or Demeter, per the environment), a
  * mnemonic-backed wallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. Backend convenience; a frontend builds its
  * own client (a provider, then `.withCip30(...)`) and constructs
@@ -293,7 +292,7 @@ export async function walletAddress(client: Client.SigningClient): Promise<strin
 
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Blockfrost (use a pre-funded wallet
+ * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
  * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
  * devnet's `just dev`. `ada` is the amount in **ADA** (Yaci's topup unit).
  */
