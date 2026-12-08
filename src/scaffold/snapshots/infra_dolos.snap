@@ -73,10 +73,10 @@ CARDANO_NETWORK=preprod
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
 
-The infrastructure stack provisions a **local** chain for the network named in `.env`. If you change `CARDANO_NETWORK` after the stack is already running, the existing `cardano-up` context keeps its original network — tear it down and bring it back up to re-provision:
+The infrastructure stack provisions a **local** chain for the network named in `.env`. If you change `CARDANO_NETWORK` after the stack is already running, the existing `cardano-up` context keeps its original network — tear it down (this deletes its chain data) and bring it back up to re-provision:
 
 ```bash
-just -f infra/Justfile clean
+just -f infra/Justfile teardown
 just -f infra/Justfile dev
 ```
 
@@ -261,10 +261,19 @@ dev:
     @echo "Stack 'snap-project' is up. Connection details written to ../.env."
 
 # Stop the stack's containers. Chain data is preserved (no re-sync next time);
-# for a full teardown run `cardano-up uninstall <pkg> --context snap-project`.
+# run `just teardown` for a full teardown.
 clean:
     @cardano-up down --context snap-project
     @echo "Stopped the 'snap-project' stack."
+
+# Remove the stack entirely: uninstalls every provider, deletes its chain data,
+# and deletes the cardano-up context. The next `just dev` re-provisions from
+# scratch (full re-sync) on the network in ../.env — the way to switch networks.
+# cardano-up refuses to delete its *active* context; `just dev` never selects it,
+# so this only fails if you ran `cardano-up context select snap-project`.
+teardown:
+    @cardano-up context delete -f snap-project
+    @echo "Removed the 'snap-project' stack and its chain data."
 
 === infra/README.md ===
 # Infrastructure (snap-project)
@@ -286,6 +295,7 @@ selected are managed together as a single cardano-up **context** named
 ```sh
 just -f infra/Justfile dev      # provision the stack and write ../.env (long-running)
 just -f infra/Justfile clean    # stop the stack (chain data is preserved)
+just -f infra/Justfile teardown # remove the stack and its chain data
 ```
 
 `dev` creates/uses the `snap-project` context, installs the

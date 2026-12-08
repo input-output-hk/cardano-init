@@ -132,10 +132,10 @@ CARDANO_NETWORK={{ network }}
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
 {%- if has_infra %}
 
-The infrastructure stack provisions a **local** chain for the network named in `.env`. If you change `CARDANO_NETWORK` after the stack is already running, the existing `cardano-up` context keeps its original network — tear it down and bring it back up to re-provision:
+The infrastructure stack provisions a **local** chain for the network named in `.env`. If you change `CARDANO_NETWORK` after the stack is already running, the existing `cardano-up` context keeps its original network — tear it down (this deletes its chain data) and bring it back up to re-provision:
 
 ```bash
-just -f infra/Justfile clean
+just -f infra/Justfile teardown
 just -f infra/Justfile dev
 ```
 {%- endif %}
