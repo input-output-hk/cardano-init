@@ -241,9 +241,18 @@ pub(super) fn print_dep_advice(report: &Report) {
         return;
     }
 
-    let (badge, lead_in) = if report.all_required_present {
+    let mismatch = report.deps.iter().any(|d| d.version_mismatch);
+    let stale = report.deps.iter().any(|d| d.stale_cache.is_some());
+    let (badge, lead_in) = if report.all_required_present && !mismatch {
+        ("DEPS STALE", "refresh the cached components below")
+    } else if report.all_required_present && stale {
+        (
+            "DEPS MISMATCH",
+            "install the required versions and refresh the caches below",
+        )
+    } else if report.all_required_present {
         ("DEPS MISMATCH", "install the required versions below")
-    } else if report.deps.iter().any(|d| d.version_mismatch) {
+    } else if mismatch || stale {
         ("DEPS MISSING", "install or upgrade the dependencies below")
     } else {
         ("DEPS MISSING", "install the required dependencies below")
@@ -296,6 +305,34 @@ const DEP_INDENT: &str = "      ";
 /// table (the recommended path, then the alternatives), and the docs link.
 fn print_unsatisfied_dep(dep: &DepStatus) {
     println!();
+
+    if let Some(stale) = &dep.stale_cache {
+        println!(
+            "  {} {}  {}",
+            theme::caution(),
+            theme::strong(&dep.id),
+            theme::dim(format!(
+                "cached {} {}, but this {} needs {} — refresh it with:",
+                stale.component, stale.cached, dep.id, stale.expected
+            ))
+        );
+        let mut table = borderless_table();
+        table.set_content_arrangement(ContentArrangement::Disabled);
+        table.add_row(vec![
+            theme::command(&stale.refresh).to_string(),
+            theme::good("recommended").to_string(),
+        ]);
+        print_table(table, DEP_INDENT);
+        if let Some(docs) = &dep.docs {
+            println!(
+                "{}{} {}",
+                DEP_INDENT,
+                theme::dim("docs:"),
+                theme::link(docs)
+            );
+        }
+        return;
+    }
 
     let has_methods = !dep.plan.is_empty() || !dep.alternatives.is_empty();
     let lead_in = match (dep.version_mismatch, &dep.version, &dep.required_version) {

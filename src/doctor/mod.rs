@@ -204,6 +204,10 @@ pub struct DepStatus {
     /// The selected tools need versions no single install satisfies.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub version_conflict: Vec<ToolRequirement>,
+    /// Present at the right version, but the components it downloaded itself
+    /// are for another version of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_cache: Option<StaleCache>,
     /// Ordered install (or, for a mismatched dep, upgrade) steps for this
     /// host. Empty when satisfied or unresolved.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -221,6 +225,17 @@ pub struct DepStatus {
     pub support: Vec<SupportLink>,
 }
 
+/// A dep's download cache that doesn't match the installed dep.
+#[derive(Debug, Clone, Serialize)]
+pub struct StaleCache {
+    /// The cached component (`cardano-node`).
+    pub component: String,
+    pub cached: Version,
+    pub expected: Version,
+    /// Re-downloads the cache.
+    pub refresh: String,
+}
+
 /// The full doctor report for a set of required dependencies.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
@@ -232,9 +247,9 @@ pub struct Report {
 }
 
 impl DepStatus {
-    /// Present, at its required version.
+    /// Present, at its required version, with an up-to-date cache.
     pub fn satisfied(&self) -> bool {
-        self.present && !self.version_mismatch
+        self.present && !self.version_mismatch && self.stale_cache.is_none()
     }
 }
 
@@ -368,6 +383,7 @@ fn dep_status(req: &Requirement, catalog: &DepCatalog, env: &Environment) -> Dep
         required_version: req.version.clone(),
         version_mismatch,
         version_conflict: req.conflicts.clone(),
+        stale_cache: None,
         plan: Vec::new(),
         alternatives: Vec::new(),
         docs: None,
@@ -398,7 +414,7 @@ fn dep_status(req: &Requirement, catalog: &DepCatalog, env: &Environment) -> Dep
         let chosen = status.plan.last().map(|s| &s.installer);
         status.alternatives = alt_methods(upgrades.iter().copied(), chosen, env, want);
         status.alternatives.retain(|alt| !(too_new && alt.unpinned));
-        if let Some(after) = &recipe.after_upgrade {
+        if let Some(after) = recipe.cache.as_ref().map(|c| &c.refresh) {
             let commands = status
                 .plan
                 .last_mut()
@@ -410,6 +426,18 @@ fn dep_status(req: &Requirement, catalog: &DepCatalog, env: &Environment) -> Dep
             }
         }
         status.docs = Some(recipe.docs.clone());
+    } else if let (Some(check), Some(found)) = (&recipe.cache, env.caches.get(&req.id)) {
+        // An upgrade already chains the refresh, so only check a dep that
+        // needs none.
+        if found.cached != found.expected {
+            status.stale_cache = Some(StaleCache {
+                component: check.component.clone(),
+                cached: found.cached.clone(),
+                expected: found.expected.clone(),
+                refresh: check.refresh.clone(),
+            });
+            status.docs = Some(recipe.docs.clone());
+        }
     }
     status
 }
@@ -462,6 +490,7 @@ mod tests {
             installers: installers.iter().map(|i| Installer::new(*i)).collect(),
             present_binaries: present_bins.iter().map(ToString::to_string).collect(),
             versions: std::collections::HashMap::new(),
+            caches: std::collections::HashMap::new(),
         }
     }
 
@@ -1089,5 +1118,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn with_cache(mut env: Environment, id: &str, cached: &str, expected: &str) -> Environment {
+        env.caches.insert(
+            id.to_string(),
+            probe::CacheVersions {
+                cached: Version::parse(cached).unwrap(),
+                expected: Version::parse(expected).unwrap(),
+            },
+        );
+        env
+    }
+
+    #[test]
+    fn stale_cache_is_unsatisfied_with_refresh_advice() {
+        let env = with_version(env(&["npm"], &["yaci-devkit"]), "yaci-devkit", "0.12.0");
+        let env = with_cache(env, "yaci-devkit", "10.1.4", "11.0.1");
+        let report = resolve_all(&[pinned("yaci-devkit", "0.12")], &catalog(), &env);
+        let yaci = status(&report, "yaci-devkit");
+        assert!(yaci.present);
+        assert!(!yaci.version_mismatch);
+        assert!(!yaci.satisfied());
+        assert!(report.all_required_present);
+        assert!(!report.all_required_satisfied);
+        let stale = yaci.stale_cache.as_ref().unwrap();
+        assert_eq!(stale.component, "cardano-node");
+        assert_eq!(stale.cached.to_string(), "10.1.4");
+        assert_eq!(stale.expected.to_string(), "11.0.1");
+        assert_eq!(stale.refresh, "yaci-devkit download --overwrite");
+        assert!(yaci.plan.is_empty());
+    }
+
+    #[test]
+    fn matching_cache_is_satisfied() {
+        let env = with_version(env(&["npm"], &["yaci-devkit"]), "yaci-devkit", "0.12.0");
+        let env = with_cache(env, "yaci-devkit", "11.0.1", "11.0.1");
+        let report = resolve_all(&[pinned("yaci-devkit", "0.12")], &catalog(), &env);
+        assert!(status(&report, "yaci-devkit").satisfied());
     }
 }
