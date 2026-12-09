@@ -206,10 +206,16 @@ empty/false, so a tool without `[compat]` imposes no constraint.
 consumes = ["blockfrost", "kupo", "ogmios"]   # off-chain: seam(s) it can consume (e.g. Evolution)
 serves   = ["blockfrost"]                      # devnet/infra: seam(s) it exposes (e.g. Yaci, Dingo)
 self_contained_devnet = true                   # bundles its own devnet → needs no devnet role (e.g. Tx3)
+networks = ["preprod", "mainnet"]              # off-chain: networks it runs against (absent = all)
 ```
 
 Seam vocabulary (`Seam` enum, closed like `Role`; unknown value → `RegistryError::UnknownSeam` at
 load): `blockfrost`, `u5c`, `trp`, `ogmios`, `kupo`.
+
+`networks` vocabulary: the public `Network` names (`preview`, `preprod`, `mainnet`) plus `devnet`
+for a local devnet (the devnet role). Absent means every network and a devnet; when present, a
+network not listed is unsupported. Only off-chain tools may declare it, and it must name at least one
+public network. It drives the devnet check (§3.2.2) and the default network (§3.3).
 
 `system_deps` is **per-tool, flat** (§9.1): it applies whenever the tool is selected for any role.
 Each entry is a bare dep id (`"node"`) or a single-key table with a pin or a floor
@@ -219,7 +225,8 @@ Each entry is a bare dep id (`"node"`) or a single-key table with a pin or a flo
 RoleConfig { template }
 EnvMapping { from, to }
 InfraConfig { cardano_up_package, env: Vec<EnvMapping> }
-CompatConfig { consumes: Vec<Seam>, serves: Vec<Seam>, self_contained_devnet: bool }
+CompatConfig { consumes: Vec<Seam>, serves: Vec<Seam>, self_contained_devnet: bool, networks: Option<NetworkSupport> }
+NetworkSupport { public: Vec<Network> /* Network::ALL order */, devnet: bool }
 ToolDef { id, name, description, website, community, languages, era: Era, system_deps: Vec<SystemDep>, nix_packages, nix_self_contained: bool, detect, roles: HashMap<Role, RoleConfig>, infra: Option<InfraConfig>, fullstack: Option<RoleConfig>, experimental: bool, compat: CompatConfig }
 ```
 
@@ -268,6 +275,10 @@ selected providers:
   tool, and mixing providers is fine as long as one fits.
 - **`self_contained_devnet`** (e.g. Tx3, which bundles its own Dolos): a *separately selected devnet*
   is redundant → incompatible, regardless of seams. Infra is unaffected (it can still serve the tool).
+- **`networks` without `devnet`** (e.g. a wallet-driven tool that only runs on public networks): a
+  *separately selected devnet* is unusable → incompatible, regardless of seams. Infra is unaffected,
+  since it provisions a local node of a public network. Devnets aren't suggested as compatible
+  providers for such a tool, and it isn't suggested as an off-chain tool for a devnet.
 - **Permissive** when the off-chain tool declares no `consumes`, or no selected provider declares a
   `serves` — supplementary infra (a bare node, a submit API) and un-annotated tools never fabricate a
   conflict, and an off-chain tool with no local provider falls back to a public one (§7). A seam is
@@ -287,6 +298,9 @@ Load-time validation (`registry/loader.rs`), all fatal:
 - unparseable TOML → `RegistryError::Parse { file }`.
 - unknown role key → `RegistryError::UnknownRole { file, role }`.
 - unknown seam in `[compat]` → `RegistryError::UnknownSeam { file, seam }`.
+- unknown entry in `[compat] networks` → `RegistryError::UnknownNetwork { file, network }`.
+- `[compat] networks` with no public network → `RegistryError::NoPublicNetwork { file }`.
+- `[compat] networks` on a tool without the off-chain role → `RegistryError::NetworksNotOffChain { file }`.
 - duplicate `tool.id` → `RegistryError::DuplicateId { id }`.
 - `[fullstack]` without both on-chain and off-chain roles → `RegistryError::FullstackRolesMissing { id }`.
 - zero tools discovered → `RegistryError::Empty`.
@@ -320,9 +334,15 @@ Era-tied toolchains also **pin** their versions (§9.7), so a tool's era move ty
 ```rust
 struct Selection { project_name: String, assignments: Vec<RoleAssignment>, network: Network, nix: bool, spec: bool }
 struct RoleAssignment { role: Role, tool_id: String }
-enum Network { Preview, Preprod, Mainnet }   // Display = lowercase. Not a scaffold-time
-                                             // choice: always Preview. Switch via CARDANO_NETWORK in .env.
+enum Network { Preview, Preprod, Mainnet }   // Display = lowercase. Not a user choice at scaffold
+                                             // time; switch via CARDANO_NETWORK in .env.
 ```
+
+`Selection.network` is `compat::default_network`: the first of `Network::ALL` (preview, preprod,
+mainnet) that the off-chain tool's `[compat] networks` lists, so **preview** unless the off-chain tool
+doesn't support it. The pre-generation summary says why when it isn't preview. `add`/`remove` keep the
+project's network (read from `.env`, which they never rewrite); when the new off-chain tool doesn't
+support it, they print a warning naming the networks it does support (`compat::unsupported_network`).
 
 A `Selection` is **valid by construction** (ARCHITECTURE §3.3); there is no separate validation pass. Edges in §3.5/§12.
 

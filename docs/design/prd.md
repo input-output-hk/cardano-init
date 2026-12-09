@@ -79,7 +79,7 @@ The PRD commits to two headline metrics. Both are measurable in CI and tied to t
 - **Whatever ships in the registry must work.** Every registered tool is held to the build/contract bar; adding a tool requires adding its tests (§7, SM-1).
 - **Two surfaces**: One-shot CLI and interactive CLI (§6).
 - **Interface contract** enforced mechanically by contract-compliance tests.
-- **Target network is selectable:** `preview` / `preprod` / `mainnet`, defaulting to **`preview`** (the natural starting point for newcomers). The choice is written to `.env` as `CARDANO_NETWORK`, so it is a cheap, late-binding decision, trivially changed after generation.
+- **Target network is selectable:** `preview` / `preprod` / `mainnet`, defaulting to **`preview`** (the natural starting point for newcomers), or to the first network the off-chain tool supports when it has no preview. The choice is written to `.env` as `CARDANO_NETWORK`, so it is a cheap, late-binding decision, trivially changed after generation.
 - **Dependency doctor (check + advise):** Detect which `system_deps` are missing, detect the OS and available package manager, and print exact install instructions. For the **infrastructure** role, the recommended install path delegates to `cardano-up`.
 - **User documentation:** Thorough user documentation to be used both by developers and LLM agents. Also, links and references to documentation and Discord servers based on the user chosen stack on the generated README.
 
