@@ -4,8 +4,8 @@ use rust_embed::RustEmbed;
 use serde::Deserialize;
 
 use super::types::{
-    CompatConfig, DetectSignature, Era, InfraConfig, Link, Role, RoleConfig, Seam, SystemDep,
-    ToolDef, UnknownEraError, UnknownRoleError, UnknownSeamError,
+    CompatConfig, DetectSignature, Era, InfraConfig, Link, Network, NetworkSupport, Role,
+    RoleConfig, Seam, SystemDep, ToolDef, UnknownEraError, UnknownRoleError, UnknownSeamError,
 };
 use super::version::VersionReq;
 
@@ -34,6 +34,20 @@ pub enum RegistryError {
         seam: String,
         source: UnknownSeamError,
     },
+
+    #[error(
+        "unknown network '{network}' in tool file '{file}' \
+         (expected preview, preprod, mainnet or devnet)"
+    )]
+    UnknownNetwork { file: String, network: String },
+
+    #[error(
+        "tool '{file}' lists [compat] networks but no public network (preview, preprod, mainnet)"
+    )]
+    NoPublicNetwork { file: String },
+
+    #[error("tool '{file}' lists [compat] networks but doesn't fill the off-chain role")]
+    NetworksNotOffChain { file: String },
 
     #[error("unknown era '{era}' in tool file '{file}': {source}")]
     UnknownEra {
@@ -119,6 +133,7 @@ struct CompatToml {
     serves: Vec<String>,
     #[serde(default)]
     self_contained_devnet: bool,
+    networks: Option<Vec<String>>,
 }
 
 /// A `system_deps` entry: a bare dep id, or a single `{ dep = "version" }`.
@@ -187,7 +202,19 @@ fn to_tool_def(file_name: &str, raw: ToolFileToml) -> Result<ToolDef, RegistryEr
         consumes: parse_seams(file_name, &raw.compat.consumes)?,
         serves: parse_seams(file_name, &raw.compat.serves)?,
         self_contained_devnet: raw.compat.self_contained_devnet,
+        networks: raw
+            .compat
+            .networks
+            .as_deref()
+            .map(|n| parse_networks(file_name, n))
+            .transpose()?,
     };
+    // Network support is read off the off-chain tool only (registry::compat).
+    if compat.networks.is_some() && !roles.contains_key(&Role::OffChain) {
+        return Err(RegistryError::NetworksNotOffChain {
+            file: file_name.to_string(),
+        });
+    }
 
     let ToolMetaToml {
         id,
@@ -284,6 +311,36 @@ fn parse_seams(file_name: &str, raw: &[String]) -> Result<Vec<Seam>, RegistryErr
         .collect()
 }
 
+/// Parse a `[compat] networks` list: public network names plus `"devnet"`.
+fn parse_networks(file_name: &str, raw: &[String]) -> Result<NetworkSupport, RegistryError> {
+    let mut devnet = false;
+    let mut named = Vec::new();
+    for s in raw {
+        if s == NetworkSupport::DEVNET {
+            devnet = true;
+        } else {
+            named.push(
+                s.parse::<Network>()
+                    .map_err(|()| RegistryError::UnknownNetwork {
+                        file: file_name.to_string(),
+                        network: s.clone(),
+                    })?,
+            );
+        }
+    }
+    let public: Vec<Network> = Network::ALL
+        .iter()
+        .copied()
+        .filter(|n| named.contains(n))
+        .collect();
+    if public.is_empty() {
+        return Err(RegistryError::NoPublicNetwork {
+            file: file_name.to_string(),
+        });
+    }
+    Ok(NetworkSupport { public, devnet })
+}
+
 /// Immutable registry of all tool definitions, loaded from embedded TOML files.
 pub struct Registry {
     tools: Vec<ToolDef>,
@@ -363,6 +420,14 @@ impl Registry {
     pub(crate) fn set_era_for_test(&mut self, id: &str, era: Era) {
         let idx = self.by_id[id];
         self.tools[idx].era = era;
+    }
+
+    /// Restrict a tool's `[compat] networks`, for tests of network-limited
+    /// off-chain tools.
+    #[cfg(test)]
+    pub(crate) fn set_networks_for_test(&mut self, id: &str, networks: NetworkSupport) {
+        let idx = self.by_id[id];
+        self.tools[idx].compat.networks = Some(networks);
     }
 }
 
@@ -573,6 +638,92 @@ mod tests {
         assert!(matches!(
             demo_tool(tables),
             Err(RegistryError::FullstackRolesMissing { .. })
+        ));
+    }
+
+    #[test]
+    fn networks_absent_supports_everything() {
+        let reg = registry();
+        for tool in reg.all_tools() {
+            assert!(tool.compat.networks.is_none(), "{}", tool.id);
+            assert!(tool.compat.supports_devnet());
+            assert!(
+                Network::ALL
+                    .iter()
+                    .all(|&n| tool.compat.supports_network(n))
+            );
+        }
+    }
+
+    #[test]
+    fn networks_parse_public_and_devnet() {
+        let tables = r#"
+            [roles.off-chain]
+            template = "demo/off-chain"
+            [compat]
+            networks = ["mainnet", "devnet", "preprod"]
+        "#;
+        let def = demo_tool(tables).expect("valid networks list");
+        let n = def.compat.networks.as_ref().unwrap();
+        // Canonical order, whatever the TOML order.
+        assert_eq!(n.public, vec![Network::Preprod, Network::Mainnet]);
+        assert!(n.devnet);
+        assert!(!def.compat.supports_network(Network::Preview));
+        assert!(def.compat.supports_devnet());
+        assert_eq!(n.label(), "preprod, mainnet, devnet");
+    }
+
+    #[test]
+    fn networks_without_devnet_reject_devnet() {
+        let tables = r#"
+            [roles.off-chain]
+            template = "demo/off-chain"
+            [compat]
+            networks = ["preprod"]
+        "#;
+        let def = demo_tool(tables).unwrap();
+        assert!(!def.compat.supports_devnet());
+    }
+
+    #[test]
+    fn unknown_network_is_error() {
+        let tables = r#"
+            [roles.off-chain]
+            template = "demo/off-chain"
+            [compat]
+            networks = ["testnet"]
+        "#;
+        assert!(matches!(
+            demo_tool(tables),
+            Err(RegistryError::UnknownNetwork { network, .. }) if network == "testnet"
+        ));
+    }
+
+    #[test]
+    fn networks_need_a_public_network() {
+        let tables = r#"
+            [roles.off-chain]
+            template = "demo/off-chain"
+            [compat]
+            networks = ["devnet"]
+        "#;
+        assert!(matches!(
+            demo_tool(tables),
+            Err(RegistryError::NoPublicNetwork { .. })
+        ));
+    }
+
+    #[test]
+    fn networks_only_on_off_chain_tools() {
+        let tables = r#"
+            [roles.on-chain]
+            template = "demo/on-chain"
+            [compat]
+            networks = ["preprod"]
+        "#;
+        assert!(matches!(
+            demo_tool(tables),
+            Err(RegistryError::NetworksNotOffChain { .. })
         ));
     }
 

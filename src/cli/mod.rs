@@ -511,6 +511,40 @@ mod tests {
     }
 
     #[test]
+    fn public_only_offchain_with_devnet_is_gated() {
+        use crate::registry::types::{Network, NetworkSupport};
+        let mut registry = Registry::load().unwrap();
+        registry.set_networks_for_test(
+            "evolution",
+            NetworkSupport {
+                public: vec![Network::Preprod, Network::Mainnet],
+                devnet: false,
+            },
+        );
+        let args = InitArgs {
+            name: Some("net-demo".to_string()),
+            off_chain: Some("evolution".to_string()),
+            devnet: Some("yaci".to_string()),
+            dry_run: true,
+            ..InitArgs::default()
+        };
+        let err = run_init(&args, &registry, true).unwrap_err();
+        assert_eq!(err.code(), "incompatible_tools");
+        assert_eq!(
+            string_array(&err.context()["tools"]),
+            vec!["evolution", "yaci"]
+        );
+        let help = err.to_string();
+        assert!(help.contains("local devnet"), "{help}");
+
+        let args = InitArgs {
+            ignore_warning: true,
+            ..args
+        };
+        assert!(run_init(&args, &registry, true).is_ok());
+    }
+
+    #[test]
     fn contracts_library_conflict_code_and_context() {
         let registry = Registry::load().unwrap();
         let args = InitArgs {

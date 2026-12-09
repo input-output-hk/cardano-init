@@ -164,6 +164,11 @@ serves = ["blockfrost"]            # e.g. Yaci (devnet) or Dingo (infra); Dolos 
 [compat]
 consumes = ["trp"]
 self_contained_devnet = true       # e.g. Tx3 — a separately-chosen devnet is reported incompatible
+
+# An off-chain tool that only runs on some networks.
+[compat]
+consumes = ["blockfrost"]
+networks = ["preprod", "mainnet"]  # add "devnet" if it also runs against a local devnet
 ```
 
 How the gate behaves — it evaluates the off-chain tool against the **union of all selected providers (the devnet plus every infra tool)**:
@@ -171,6 +176,7 @@ How the gate behaves — it evaluates the off-chain tool against the **union of 
 - **Compatible** when at least one selected provider serves a seam the off-chain tool consumes. So `--off-chain meshjs --infra dolos` works (u5c), and `--off-chain evolution --devnet yaci --infra dolos` works too — Yaci covers Evolution's Blockfrost seam even though the extra Dolos doesn't.
 - **Incompatible** when providers are selected but none serve a consumed seam → one-shot **stops generation** with `CliError::IncompatibleTools` (exit 2), listing the providers that would work for the off-chain tool and the off-chain tools that would work with the selected providers; `--ignore-warning` downgrades the stop to a warning. Interactive mode shows an incompatible **devnet** option as `✗ unavailable — <reason>` (infra is multi-select with union semantics, so individual infra picks aren't disabled — the run-level gate covers them).
 - **Self-hosting** (`self_contained_devnet`) makes a separately-selected devnet redundant/incompatible regardless of seams.
+- **Network support** (`networks`, off-chain tools only): leave it out if your tool runs on every public network and on a local devnet. Otherwise list the public networks it supports (`preview`, `preprod`, `mainnet`, at least one) and add `devnet` if it also runs against a local devnet. Without `devnet`, a selected devnet is reported incompatible. The generated project's `CARDANO_NETWORK` defaults to the first supported network in the order preview, preprod, mainnet, so a tool without preview starts on preprod instead of having to switch at runtime.
 - **`[compat]` is optional and permissive**: a tool with no `[compat]` table (or empty `consumes`/`serves`) imposes no constraint. Supplementary infra that isn't an off-chain endpoint (a bare node, a submit API) simply declares no `serves`, so it never triggers a conflict, and an off-chain tool with no selected provider falls back to a public provider per the interface contract. A mismatch only becomes a hard stop when both sides declare seams.
 
 ---

@@ -196,13 +196,54 @@ pub struct UnknownSeamError(pub String);
 ///
 /// Off-chain tools declare the seams they `consumes`; devnet/infra tools the
 /// seams they `serves`. A `self_contained_devnet` tool (e.g. Tx3) bundles its
-/// own devnet, so pairing it with a devnet role is incompatible. The default
-/// (no `[compat]` table) imposes no constraints.
+/// own devnet, so pairing it with a devnet role is incompatible. An off-chain
+/// tool may also restrict the `networks` it runs against. The default (no
+/// `[compat]` table) imposes no constraints.
 #[derive(Debug, Clone, Default)]
 pub struct CompatConfig {
     pub consumes: Vec<Seam>,
     pub serves: Vec<Seam>,
     pub self_contained_devnet: bool,
+    /// The networks the tool supports; `None` (key absent) means all of them.
+    pub networks: Option<NetworkSupport>,
+}
+
+impl CompatConfig {
+    /// Whether the tool runs against the public `network`.
+    pub fn supports_network(&self, network: Network) -> bool {
+        self.networks
+            .as_ref()
+            .is_none_or(|n| n.public.contains(&network))
+    }
+
+    /// Whether the tool runs against a local devnet (the devnet role).
+    pub fn supports_devnet(&self) -> bool {
+        self.networks.as_ref().is_none_or(|n| n.devnet)
+    }
+}
+
+/// The `[compat] networks` list: public networks by name, plus `"devnet"` for a
+/// local devnet. Validated at load to name at least one public network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkSupport {
+    /// Supported public networks, in [`Network::ALL`] order.
+    pub public: Vec<Network>,
+    pub devnet: bool,
+}
+
+impl NetworkSupport {
+    /// The `networks` entry naming a local devnet.
+    pub const DEVNET: &str = "devnet";
+
+    /// Human list of the supported networks, e.g. `preprod, mainnet`.
+    pub fn label(&self) -> String {
+        self.public
+            .iter()
+            .map(ToString::to_string)
+            .chain(self.devnet.then(|| Self::DEVNET.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Per-role configuration for a tool.
@@ -291,13 +332,20 @@ pub struct RoleAssignment {
     pub tool_id: String,
 }
 
-/// Target Cardano network. The scaffolder always emits [`Network::Preview`];
-/// the other variants are the values a generated `.env` can be switched to.
+/// Target Cardano network. The scaffolder emits [`Network::Preview`] unless the
+/// off-chain tool doesn't support it (see
+/// [`crate::registry::compat::default_network`]); every variant is a value a
+/// generated `.env` can be switched to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
     Preview,
     Preprod,
     Mainnet,
+}
+
+impl Network {
+    /// All networks, in default-preference order.
+    pub const ALL: &[Network] = &[Network::Preview, Network::Preprod, Network::Mainnet];
 }
 
 impl fmt::Display for Network {
