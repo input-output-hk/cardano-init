@@ -139,7 +139,7 @@ The seams today:
 
 | Seam | Wire protocol | Served by | Consumed by |
 |---|---|---|---|
-| `blockfrost` | Blockfrost-compatible REST | Yaci, Dingo | Apollo, Blaze, Evolution, Lucid Evolution, Mesh, PyCardano, Scalus |
+| `blockfrost` | Blockfrost-compatible REST | Yaci, Dingo | Apollo, Blaze, Evolution, GameChanger, Lucid Evolution, Mesh, PyCardano, Scalus |
 | `u5c` | UTxORPC (gRPC) | Dolos | Apollo, Mesh |
 | `trp` | Tx3 Transaction Resolve Protocol | (self-hosted; Dolos/Demeter) | Tx3 |
 | `ogmios` | Ogmios JSON-RPC | Ogmios | Apollo, Blaze, Evolution, Lucid Evolution, Mesh |

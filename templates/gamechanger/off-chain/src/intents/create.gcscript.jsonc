@@ -1,0 +1,237 @@
+{
+  "type": "script",
+  "title": "🎁 Create a Gift Card",
+  "description": "Mint one unique token and lock ADA with it.",
+  // Edit these arguments, or let the local tool fill them from a wallet response.
+  // You can fill `seedTxHash` and `seedIndex` these 2 by picking a UTXO from https://wallet.gamechanger.finance/utxos. Avoid reserved ones, or release them to use them here.
+  "args": {
+    "action": "create",
+    "giftId": "gift-card-demo",
+    "tokenName": "DemoGift",
+    "lovelace": "5000000",
+    "seedTxHash": "",
+    "seedIndex": "0"
+  },
+  "exportAs": "giftCard",
+  "return": {
+    "mode": "last"
+  },
+  "isolateCache": true,
+  "run": {
+    // BEGIN BLUEPRINT CONSTANTS — refreshed from ../blueprint/plutus.json when present.
+    "constants": {
+      "type": "data",
+      "value": {
+        "giftCard": "59018b0101002229800aba2aba1aba0aab9faab9eaab9dab9a9bae0034888888896600264653001300900198049805000cdc3a400130090024888966002600460126ea800e2646644b300130050018acc004c034dd5003c00a2c80722b30013370e9001000c566002601a6ea801e00516403916402c80584c8c9660026022003132332259800980418079baa00a8acc004c020c03cdd519198008009bac30140062259800800c5300103d87a80008992cc004cdd7980b18099baa001019899ba548000cc0540052f5c113300300330170024044602a002809a2b30013370e9001000c4cdc7801006c528201c8b201c8acc004cdc3a400200313371e00401b14a0807100e1bae300d001375a601c00260200031640386464660020026eacc044c048c048c048c04800c8966002003003899192cc004cdc8803800c56600266e3c01c00626eacc04400a00a807a266008008602a0068078dd718078009809000a02014bd6f7b63018059baa002300a375400a6eb8c034c028dd5001c590080c024004c010dd5004c52689b2b200401",
+        "redeem": "58e20101002229800aba2aba1aab9faab9eaab9dab9a9bae0039bae0024888888896600264646644b30013370e900118041baa0018994c004c0300066018601a0033232330010013756601c601e601e601e601e60186ea8c03801c8966002003003899192cc004cdc8805800c56600266e3c02c00626eacc03c00a00a806a26600800860240068068dd718068009807800a01c14bd6f7b6302444b300130100018992cc004cdc3a40026eb4c038006266e3cdd71806800805c5282018300f0018b201c18049baa0018b200e30090013009300a001300900130053754013149a26cac8019",
+        "language": "plutus_v3"
+      }
+    },
+    // END BLUEPRINT CONSTANTS
+    "validate": {
+      "type": "macro",
+      "run": {
+        "blueprint": "{assert(and(not(isEmptyString(get('cache.constants.giftCard'))),not(isEmptyString(get('cache.constants.redeem')))),'Build the on-chain component, then run just build again.')}",
+        "token": "{assert(and(isType('string',get('args.tokenName')),not(isEmptyString(get('args.tokenName')))),'Enter a token name of at most 32 UTF-8 bytes.')}",
+        "amount": "{assert(and(isType('string',get('args.lovelace')),cmpBigNum('gt',get('args.lovelace'),'0')),'Enter a positive whole-number lovelace amount; 1 ADA = 1000000 lovelace.')}",
+        "giftId": "{assert(and(isType('string',get('args.giftId')),not(isEmptyString(get('args.giftId')))),'Generate a gift pair before opening this link.')}",
+        "index": "{assert(and(isType('string',get('args.seedIndex')),cmpBigNum('gte',get('args.seedIndex'),'0')),'UTxO output index must be a non-negative integer.')}",
+        "seed": "{assert(not(isEmptyString(get('args.seedTxHash'))),'Supply a UTxO from your wallet.')}"
+      }
+    },
+    // A provider selects an existing wallet output before launching this intent.
+    "seed": {
+      "type": "macro",
+      "run": {
+        "txHash": "{get('args.seedTxHash')}",
+        "index": "{jsonToObj(get('args.seedIndex'))}"
+      }
+    },
+    // Token bytes and a flat OutputReference: Constr 0 [hash bytes, output index].
+    "parameters": {
+      "type": "macro",
+      "run": [
+        {
+          "bytes": "{strToHex(get('args.tokenName'))}"
+        },
+        {
+          "constructor": 0,
+          "fields": [
+            {
+              "bytes": "{get('cache.seed.txHash')}"
+            },
+            {
+              "int": "{get('cache.seed.index')}"
+            }
+          ]
+        }
+      ]
+    },
+    "policy": {
+      "type": "plutusScript",
+      "script": {
+        "scriptHex": "{get('cache.constants.giftCard')}",
+        "lang": "{get('cache.constants.language')}",
+        "scriptParams": "{get('cache.parameters')}"
+      }
+    },
+    "redeemParameters": {
+      "type": "macro",
+      "run": [
+        {
+          "bytes": "{strToHex(get('args.tokenName'))}"
+        },
+        {
+          "bytes": "{get('cache.policy.scriptHashHex')}"
+        }
+      ]
+    },
+    "validator": {
+      "type": "plutusScript",
+      "script": {
+        "scriptHex": "{get('cache.constants.redeem')}",
+        "lang": "{get('cache.constants.language')}",
+        "scriptParams": "{get('cache.redeemParameters')}"
+      }
+    },
+    "address": {
+      "type": "buildAddress",
+      "name": "Gift Card",
+      "addr": {
+        "spendScriptHashHex": "{get('cache.validator.scriptHashHex')}"
+      }
+    },
+    "datum": {
+      "type": "plutusData",
+      "data": {
+        "fromJSON": {
+          "schema": 1,
+          "obj": {
+            "list": [
+              {
+                "bytes": "{get('cache.seed.txHash')}"
+              },
+              {
+                "int": "{get('cache.seed.index')}"
+              },
+              {
+                "bytes": "{strToHex(get('args.tokenName'))}"
+              }
+            ]
+          }
+        }
+      }
+    },
+    // The wallet balances fees and collateral. The application never handles keys.
+    "build": {
+      "type": "buildTx",
+      "title": "🔒 Lock ADA in a Gift Card",
+      "tx": {
+        "inputs": [
+          {
+            "txHash": "{get('cache.seed.txHash')}",
+            "index": "{get('cache.seed.index')}"
+          }
+        ],
+        "mints": {
+          "token": {
+            "idPattern": "gift-token",
+            "policyId": "{get('cache.policy.scriptHashHex')}",
+            "assets": [
+              {
+                "assetName": "{get('args.tokenName')}",
+                "quantity": "1"
+              }
+            ]
+          }
+        },
+        "witnesses": {
+          "plutus": {
+            "scripts": [
+              {
+                "scriptHashHex": "{get('cache.policy.scriptHashHex')}",
+                "scriptHex": "{get('cache.policy.scriptHex')}",
+                "lang": "{get('cache.policy.lang')}"
+              }
+            ],
+            "consumers": [
+              {
+                "scriptHashHex": "{get('cache.policy.scriptHashHex')}",
+                "redeemer": {
+                  "type": "mint",
+                  "itemIdPattern": "gift-token",
+                  "dataHex": "d87980"
+                }
+              }
+            ]
+          }
+        },
+        "options": {
+          // Plutus execution needs collateral; let the wallet pick a low-risk ADA-only UTxO.
+          "collateralCoinSelection": "LASLAD",
+          "autoProvision": {
+            "workspaceNativeScript": true
+          },
+          "autoOptionalSigners": {
+            "nativeScript": true
+          }
+        },
+        "outputs": {
+          "gift": {
+            "idPattern": "gift",
+            "address": "{get('cache.address')}",
+            "assets": [
+              {
+                "policyId": "ada",
+                "assetName": "ada",
+                "quantity": "{get('args.lovelace')}"
+              },
+              {
+                "policyId": "{get('cache.policy.scriptHashHex')}",
+                "assetName": "{get('args.tokenName')}",
+                "quantity": "1"
+              }
+            ],
+            "datum": {
+              "datumHex": "{get('cache.datum.dataHex')}"
+            }
+          }
+        }
+      }
+    },
+    "sign": {
+      "type": "signTxs",
+      "detailedPermissions": false,
+      "txs": {
+        "gift": "{get('cache.build.txHex')}"
+      }
+    },
+    "submit": {
+      "type": "submitTxs",
+      "txs": "{get('cache.sign')}",
+      // Continue once the node accepts the tx into its mempool; don't wait for confirmation.
+      "mode": "noWait",
+      "extras": true,
+      "noFail": true
+    },
+    // Return the parameters and output reference needed by the next step.
+    "receipt": {
+      "type": "macro",
+      "run": {
+        "tokenName": "{get('args.tokenName')}",
+        "seedTxHash": "{get('cache.seed.txHash')}",
+        "seedIndex": "{get('cache.seed.index')}",
+        "policyId": "{get('cache.policy.scriptHashHex')}",
+        "redeemAddress": "{get('cache.address')}",
+        "transactions": "{get('cache.submit.txsExtended')}",
+        "giftId": "{get('args.giftId')}",
+        "action": "{get('args.action')}",
+        "lovelace": "{get('args.lovelace')}",
+        "assetNameHex": "{strToHex(get('args.tokenName'))}",
+        "giftTxHash": "{get('cache.build.txHash')}",
+        "giftIndex": "{get('cache.build.indexMap.output.gift')}",
+        "datumHex": "{get('cache.datum.dataHex')}"
+      }
+    }
+  }
+}

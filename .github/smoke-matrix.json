@@ -1,5 +1,7 @@
 {
   "smoke": [
+    { "variant": "gamechanger", "toolchain": "node", "flags": "--off-chain gamechanger", "tools": ["gamechanger"] },
+    { "variant": "aiken-gamechanger", "toolchain": "node", "flags": "--on-chain aiken --off-chain gamechanger", "tools": ["aiken", "gamechanger"] },
     { "variant": "aiken", "flags": "--on-chain aiken", "tools": ["aiken"] },
     { "variant": "meshjs", "toolchain": "node", "flags": "--off-chain meshjs", "tools": ["meshjs"] },
     { "variant": "aiken-meshjs", "toolchain": "node", "flags": "--on-chain aiken --off-chain meshjs", "tools": ["aiken", "meshjs"] },

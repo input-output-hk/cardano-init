@@ -410,9 +410,9 @@ mod tests {
     #[test]
     fn load_tool_count() {
         // aiken, pebble, plinth, plutarch, scalus, meshjs, evolution, lucid, blaze,
-        // apollo, pycardano, tx3, yaci, blaster + infra: kupo, ogmios, dolos, tx-submit-api,
-        // cardano-node, cardano-node-api, dingo
-        assert_eq!(registry().all_tools().len(), 21);
+        // apollo, pycardano, tx3, gamechanger, yaci, blaster + infra: kupo, ogmios, dolos,
+        // tx-submit-api, cardano-node, cardano-node-api, dingo
+        assert_eq!(registry().all_tools().len(), 22);
     }
 
     #[test]
@@ -444,6 +444,7 @@ mod tests {
                 "apollo",
                 "blaze",
                 "evolution",
+                "gamechanger",
                 "lucid",
                 "meshjs",
                 "pycardano",

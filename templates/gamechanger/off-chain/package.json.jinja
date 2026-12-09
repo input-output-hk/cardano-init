@@ -1,0 +1,52 @@
+{
+  "name": "{{ project_name }}-off-chain",
+  "version": "0.0.0",
+  "description": "Gift Card for {{ project_name }} through GameChanger Wallet — importable as a library",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "build": "tsx src/cli.ts build",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/cli.ts",
+    "test": "tsx src/cli.ts test",
+    "wallet": "tsx src/cli.ts wallet",
+    "create": "tsx src/cli.ts create",
+    "redeem": "tsx src/cli.ts redeem",
+    "status": "tsx src/cli.ts status",
+    "faucet": "tsx src/cli.ts faucet",
+    "studio": "tsx src/cli.ts studio",
+    "outputs": "tsx src/cli.ts outputs",
+    "clean": "tsx src/cli.ts clean"
+  },
+  "dependencies": {
+    "@gamechanger-finance/gc": "1.2.6",
+    "dotenv": "^16.4.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "esbuild": "~0.28.0",
+    "express": "5.3.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

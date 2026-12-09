@@ -1,0 +1,59 @@
+# Off-chain component (GameChanger) — Gift Card
+# Part of {{ project_name }}
+default: help
+
+# Lets the CLI print commands the way you can type them from where you are.
+export GC_INVOKED_FROM := invocation_directory()
+
+cli := "node --import tsx src/cli.ts"
+
+# Install dependencies only when node_modules is missing or package.json changed.
+_install:
+    @node scripts/install.mjs
+
+# Build the intents (src/intents/ → dist/intents/), the importable library in
+# dist/ and, when examples/ is present, the integration examples.
+build: _install
+    @{{ "{{cli}}" }} build
+
+test: _install
+    @{{ "{{cli}}" }} test
+
+[private]
+dev: _install
+    @{{ "{{cli}}" }} outputs
+
+# Serve the integration examples (examples/).
+outputs: _install
+    @{{ "{{cli}}" }} outputs
+
+wallet: _install
+    @{{ "{{cli}}" }} wallet
+
+[positional-arguments]
+faucet *args: _install
+    @{{ "{{cli}}" }} faucet "$@"
+
+help: _install
+    @{{ "{{cli}}" }} help
+
+# Lock ADA in a gift. Example: just -f off-chain/Justfile create MyGift 10
+[positional-arguments]
+create *args: _install
+    @{{ "{{cli}}" }} create "$@"
+
+[positional-arguments]
+redeem *args: _install
+    @{{ "{{cli}}" }} redeem "$@"
+
+status: _install
+    @{{ "{{cli}}" }} status
+
+studio: _install
+    @{{ "{{cli}}" }} studio
+
+links: _install
+    @{{ "{{cli}}" }} links
+
+clean: _install
+    @{{ "{{cli}}" }} clean

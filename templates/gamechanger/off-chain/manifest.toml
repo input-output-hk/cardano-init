@@ -1,0 +1,142 @@
+[manifest]
+summary = "GameChanger Gift Card: CLI, GCScript intents, a TypeScript library and integration examples"
+
+[[files]]
+source = "package.json.jinja"
+dest = "package.json"
+
+[[files]]
+source = "package-lock.json.jinja"
+dest = "package-lock.json"
+
+[[files]]
+source = "tsconfig.json"
+dest = "tsconfig.json"
+
+[[files]]
+source = "Justfile.jinja"
+dest = "Justfile"
+
+[[files]]
+source = "gitignore"
+dest = ".gitignore"
+
+[[files]]
+source = ".env.example"
+dest = ".env"
+
+[[files]]
+source = ".env.example"
+dest = ".env.example"
+
+[[files]]
+source = "scripts/install.mjs"
+dest = "scripts/install.mjs"
+
+[[files]]
+source = "src/contract.ts"
+dest = "src/contract.ts"
+
+[[files]]
+source = "src/index.ts"
+dest = "src/index.ts"
+
+[[files]]
+source = "src/node.ts"
+dest = "src/node.ts"
+
+[[files]]
+source = "src/env.ts"
+dest = "src/env.ts"
+
+[[files]]
+source = "src/protocol.ts"
+dest = "src/protocol.ts"
+
+[[files]]
+source = "src/provider.ts"
+dest = "src/provider.ts"
+
+[[files]]
+source = "src/store.ts"
+dest = "src/store.ts"
+
+[[files]]
+source = "src/wallet.ts"
+dest = "src/wallet.ts"
+
+[[files]]
+source = "src/files.ts"
+dest = "src/files.ts"
+
+[[files]]
+source = "src/console.ts"
+dest = "src/console.ts"
+
+[[files]]
+source = "src/intents.ts"
+dest = "src/intents.ts"
+
+[[files]]
+source = "src/cli.ts"
+dest = "src/cli.ts"
+
+[[files]]
+source = "src/contract.test.ts"
+dest = "src/contract.test.ts"
+
+[[files]]
+source = "src/cli.test.ts"
+dest = "src/cli.test.ts"
+
+[[files]]
+source = "src/wallet.test.ts"
+dest = "src/wallet.test.ts"
+
+[[files]]
+source = "src/intents/create.gcscript.jsonc"
+dest = "src/intents/create.gcscript.jsonc"
+
+[[files]]
+source = "src/intents/redeem.gcscript.jsonc"
+dest = "src/intents/redeem.gcscript.jsonc"
+
+[[files]]
+source = "examples/README.md"
+dest = "examples/README.md"
+
+[[files]]
+source = "examples/generate.ts"
+dest = "examples/generate.ts"
+
+[[files]]
+source = "examples/examples.test.ts"
+dest = "examples/examples.test.ts"
+
+[[files]]
+source = "examples/screenshots/1-scaffold-and-build.webp"
+dest = "examples/screenshots/1-scaffold-and-build.webp"
+
+[[files]]
+source = "examples/screenshots/2-wallet-create-redeem.webp"
+dest = "examples/screenshots/2-wallet-create-redeem.webp"
+
+[[files]]
+source = "examples/screenshots/3-help-studio-outputs.webp"
+dest = "examples/screenshots/3-help-studio-outputs.webp"
+
+[[files]]
+source = "examples/screenshots/4-wallet-done.webp"
+dest = "examples/screenshots/4-wallet-done.webp"
+
+[[files]]
+source = "examples/screenshots/5-outputs-index.webp"
+dest = "examples/screenshots/5-outputs-index.webp"
+
+[[files]]
+source = "examples/screenshots/6-react-example.webp"
+dest = "examples/screenshots/6-react-example.webp"
+
+[[files]]
+source = "examples/screenshots/7-gcscript-studio.webp"
+dest = "examples/screenshots/7-gcscript-studio.webp"
