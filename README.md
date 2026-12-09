@@ -160,7 +160,7 @@ cardano-init remove --devnet
 
 ## Tools
 
-The registry has 21 tools (✅ supported · 🔌 supported, provisioned through cardano-up · 🧪 experimental · 🚧 placeholder). The [tools catalog](docs/user-guide/tools.md) explains each status and lists the [combinations CI tests](docs/user-guide/tools.md#tested-combinations).
+The registry has 22 tools (✅ supported · 🔌 supported, provisioned through cardano-up · 🧪 experimental · 🚧 placeholder). The [tools catalog](docs/user-guide/tools.md) explains each status and lists the [combinations CI tests](docs/user-guide/tools.md#tested-combinations).
 
 | On-chain | Off-chain | Devnet | Infrastructure | Formal methods |
 |----------|-----------|--------|----------------|----------------|
@@ -172,6 +172,7 @@ The registry has 21 tools (✅ supported · 🔌 supported, provisioned through 
 | | ✅ Blaze | | 🔌 Cardano Node API | |
 | | ✅ Apollo | | 🔌 Dingo | |
 | | 🧪 PyCardano | | | |
+| | ✅ GameChanger | | | |
 
 You can also check locally with `cardano-init table`, which shows the id to pass to each role flag. Experimental tools need `--allow-experimental` (`-e`).
 Infrastructure provisioned via [cardano-up](https://github.com/blinklabs-io/cardano-up).

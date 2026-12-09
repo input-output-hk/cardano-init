@@ -1,0 +1,24 @@
+[tool]
+id = "gamechanger"
+name = "GameChanger"
+description = """\
+Create and redeem a Gift Card through GameChanger Wallet: the wallet builds, \
+signs and submits after you approve. Ships a custom TypeScript library and \
+editable GCScript intents, plus React, HTML, QR, button, Express and Studio \
+examples. Preprod and Mainnet only; needs a Blockfrost-compatible provider for \
+CLI tooling."""
+website = "https://gamechangerfinance.github.io/gamechanger.wallet/"
+languages = ["typescript", "jsonc"]
+era = "conway"
+system_deps = [{ node = ">=20.19" }]
+nix_packages = ["nodejs"]
+detect = [{ file = "package.json", contains = "@gamechanger-finance/gc" }]
+
+[roles.off-chain]
+template = "gamechanger/off-chain"
+
+# The CLI picks a wallet UTxO and confirms transactions through a
+# Blockfrost-compatible API (Blockfrost, Demeter or Dandelion Lite). The wallet
+# itself builds, signs and submits, so no other provider is consumed.
+[compat]
+consumes = ["blockfrost"]

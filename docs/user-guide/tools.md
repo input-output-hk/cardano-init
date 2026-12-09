@@ -1,6 +1,6 @@
 # Tools catalog
 
-The registry has 21 tools. Scalus fills two roles, so it appears in two columns.
+The registry has 22 tools. Scalus fills two roles, so it appears in two columns.
 
 | On-chain | Off-chain | Devnet | Infrastructure | Formal methods |
 |----------|-----------|--------|----------------|----------------|
@@ -12,6 +12,7 @@ The registry has 21 tools. Scalus fills two roles, so it appears in two columns.
 | | ✅ Blaze | | 🔌 Cardano Node API | |
 | | ✅ Apollo | | 🔌 Dingo | |
 | | 🧪 PyCardano | | | |
+| | ✅ GameChanger | | | |
 
 What each status means:
 
@@ -40,6 +41,7 @@ Each tool is tested on its own and in at least one combination. The table lists 
 | Apollo (off-chain only) | ✅ |  |
 | Blaze (off-chain only) | ✅ |  |
 | Evolution SDK (off-chain only) | ✅ |  |
+| GameChanger (off-chain only) | ✅ |  |
 | Lucid Evolution (off-chain only) | ✅ |  |
 | MeshJS (off-chain only) | ✅ |  |
 | Pebble (on-chain only) | ✅ |  |
@@ -51,6 +53,7 @@ Each tool is tested on its own and in at least one combination. The table lists 
 | Aiken + Apollo | ✅ | ✅ |
 | Aiken + Blaze | ✅ | ✅ |
 | Aiken + Evolution SDK | ✅ | ✅ |
+| Aiken + GameChanger | ✅ |  |
 | Aiken + Lucid Evolution | ✅ | ✅ |
 | Aiken + MeshJS | ✅ | ✅ |
 | Aiken + MeshJS, with `--contracts-library` (beta) | ✅ | ✅ |
@@ -82,6 +85,7 @@ No CI check starts an infrastructure provider, so combinations with `--infra` ar
 - **Scalus** fills both on-chain and off-chain and supports `--fullstack`, which generates a single `protocol/` component. See [Fullstack tools](how-it-works.md#fullstack-tools).
 - **Plinth** and **Plutarch** are both Haskell. Plinth targets GHC 9.6; Plutarch targets GHC 9.8, and `doctor` checks for that version. With `--nix`, each component ships a Nix flake that provides the right GHC.
 - **PyCardano** generates a Python project managed by [uv](https://docs.astral.sh/uv/), which installs the Python version and packages the project needs. It connects through a Blockfrost-compatible API, such as Yaci DevKit or Demeter.
+- **GameChanger** generates a Gift Card that GameChanger Wallet builds, signs and submits after you approve with your wallet type of choice (CIP30, hardware, seed, burner, QR, multisig, etc..). Ships intents, a TypeScript library and React, HTML+Js, ExpressJS, wallet links, QRs and GCScript Studio IDE links as examples. It supports Preprod and Mainnet. See [GameChanger documentation](https://gamechangerfinance.github.io/gamechanger.wallet/).
 - **Pebble** scripts use protocol version 11 features, so they run on mainnet, preview, preprod, and Yaci DevKit 0.12 or later, but not on older devnets.
 - **Experimental** (🧪) and **placeholder** (🚧) tools require `--allow-experimental` in one-shot mode. See [Experimental tools](how-it-works.md#experimental-tools).
 - **Infrastructure** is the only role that accepts several tools. See [Infrastructure providers](infrastructure.md).

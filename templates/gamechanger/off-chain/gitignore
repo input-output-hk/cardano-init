@@ -1,0 +1,8 @@
+node_modules/
+dist/
+examples/dist/
+.cache/
+*.generated.ts
+data/
+.env
+.env.local
