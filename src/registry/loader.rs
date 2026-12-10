@@ -118,6 +118,8 @@ struct CompatToml {
     #[serde(default)]
     serves: Vec<String>,
     #[serde(default)]
+    requires_any_of: Vec<String>,
+    #[serde(default)]
     self_contained_devnet: bool,
 }
 
@@ -186,6 +188,7 @@ fn to_tool_def(file_name: &str, raw: ToolFileToml) -> Result<ToolDef, RegistryEr
     let compat = CompatConfig {
         consumes: parse_seams(file_name, &raw.compat.consumes)?,
         serves: parse_seams(file_name, &raw.compat.serves)?,
+        requires_any_of: parse_seams(file_name, &raw.compat.requires_any_of)?,
         self_contained_devnet: raw.compat.self_contained_devnet,
     };
 
