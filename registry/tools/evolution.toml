@@ -26,4 +26,4 @@ template = "evolution/off-chain"
 # providers. It has no UTxORPC provider yet, so it cannot use a UTxORPC/TRP-only
 # provider such as Dolos.
 [compat]
-consumes = ["blockfrost", "kupo", "ogmios"]
+consumes = ["blockfrost", "ogmios"]
