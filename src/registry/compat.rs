@@ -79,23 +79,48 @@ pub fn check(assignments: &[RoleAssignment], registry: &Registry) -> Option<Inco
     }
 
     let served = served_seams(&providers);
-    if off_chain.compat.consumes.iter().any(|s| served.contains(s)) {
-        return None;
+    if !off_chain.compat.consumes.iter().any(|s| served.contains(s)) {
+        return Some(Incompatibility {
+            off_chain_id: off_chain.id.clone(),
+            off_chain_name: off_chain.name.clone(),
+            reason: format!(
+                "{} speaks {}, which none of the selected providers serve",
+                off_chain.name,
+                seam_list(&off_chain.compat.consumes),
+            ),
+            self_hosted: off_chain.compat.self_contained_devnet,
+            providers: providers.iter().copied().map(provider_ref).collect(),
+            compatible_providers: compatible_providers_for(off_chain, registry),
+            compatible_off_chain: off_chain_for(&providers, registry),
+        });
     }
 
-    Some(Incompatibility {
-        off_chain_id: off_chain.id.clone(),
-        off_chain_name: off_chain.name.clone(),
-        reason: format!(
-            "{} speaks {}, which none of the selected providers serve",
-            off_chain.name,
-            seam_list(&off_chain.compat.consumes),
-        ),
-        self_hosted: off_chain.compat.self_contained_devnet,
-        providers: providers.iter().copied().map(provider_ref).collect(),
-        compatible_providers: compatible_providers_for(off_chain, registry),
-        compatible_off_chain: off_chain_for(&providers, registry),
-    })
+    // Capability floor: a selection can satisfy a read seam and still be unable
+    // to run the starter workflow (Kupo indexes, it does not submit). When the
+    // registry names the seams that must be present, require one of them.
+    if !off_chain.compat.requires_any_of.is_empty()
+        && !off_chain
+            .compat
+            .requires_any_of
+            .iter()
+            .any(|s| served.contains(s))
+    {
+        return Some(Incompatibility {
+            off_chain_id: off_chain.id.clone(),
+            off_chain_name: off_chain.name.clone(),
+            reason: format!(
+                "{} also needs a provider that can submit transactions ({}), which none of the selected providers serve",
+                off_chain.name,
+                seam_list(&off_chain.compat.requires_any_of),
+            ),
+            self_hosted: off_chain.compat.self_contained_devnet,
+            providers: providers.iter().copied().map(provider_ref).collect(),
+            compatible_providers: compatible_providers_for(off_chain, registry),
+            compatible_off_chain: off_chain_for(&providers, registry),
+        });
+    }
+
+    None
 }
 
 fn assignment_tool<'a>(
@@ -137,6 +162,13 @@ fn compatible_providers_for(off_chain: &ToolDef, registry: &Registry) -> Vec<Str
                 .serves
                 .iter()
                 .any(|s| off_chain.compat.consumes.contains(s))
+        })
+        .filter(|t| {
+            off_chain.compat.requires_any_of.is_empty()
+                || t.compat
+                    .serves
+                    .iter()
+                    .any(|s| off_chain.compat.requires_any_of.contains(s))
         })
         .map(|t| t.id.clone())
         .collect();
@@ -206,6 +238,45 @@ mod tests {
         let sel = vec![
             a(Role::OffChain, "evolution"),
             a(Role::Infrastructure, "kupo"),
+            a(Role::Infrastructure, "ogmios"),
+        ];
+        assert!(check(&sel, &reg).is_none());
+    }
+
+    #[test]
+    fn evolution_with_kupo_only_is_incompatible() {
+        let reg = registry();
+        // Kupo satisfies the read seam but cannot submit transactions, so the
+        // starter workflow would not run.
+        let sel = vec![
+            a(Role::OffChain, "evolution"),
+            a(Role::Infrastructure, "kupo"),
+        ];
+        let inc = check(&sel, &reg).expect("evolution + kupo-only should be incompatible");
+        assert_eq!(inc.off_chain_id, "evolution");
+        assert!(inc.providers.iter().any(|p| p.id == "kupo"));
+        assert!(
+            inc.reason.contains("submit"),
+            "reason should name the missing capability, got: {}",
+            inc.reason
+        );
+        assert!(
+            inc.compatible_providers.iter().any(|p| p == "ogmios"),
+            "help should offer Ogmios, got: {:?}",
+            inc.compatible_providers
+        );
+        assert!(
+            inc.compatible_providers.iter().any(|p| p == "yaci"),
+            "help should offer a Blockfrost devnet, got: {:?}",
+            inc.compatible_providers
+        );
+    }
+
+    #[test]
+    fn evolution_with_ogmios_only_is_compatible() {
+        let reg = registry();
+        let sel = vec![
+            a(Role::OffChain, "evolution"),
             a(Role::Infrastructure, "ogmios"),
         ];
         assert!(check(&sel, &reg).is_none());

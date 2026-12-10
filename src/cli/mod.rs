@@ -366,6 +366,64 @@ mod tests {
     }
 
     #[test]
+    fn evolution_with_kupo_only_fails_the_compat_gate() {
+        let registry = Registry::load().unwrap();
+        let args = InitArgs {
+            name: Some("devx-example".to_string()),
+            off_chain: Some("evolution".to_string()),
+            infra: vec!["kupo".to_string()],
+            dry_run: true,
+            ..InitArgs::default()
+        };
+        let err = run_init(&args, &registry, true).unwrap_err();
+
+        assert_eq!(err.code(), "incompatible_tools");
+        assert_eq!(err.exit_code(), 2);
+        let ctx = err.context();
+        assert!(
+            ctx["reason"].as_str().unwrap().contains("submit"),
+            "reason should name the missing capability: {ctx:?}"
+        );
+        let providers = string_array(&ctx["compatible_providers"]);
+        assert!(providers.contains(&"ogmios"), "got {providers:?}");
+        assert!(providers.contains(&"yaci"), "got {providers:?}");
+    }
+
+    #[test]
+    fn evolution_with_the_capability_floor_satisfied_scaffolds() {
+        let registry = Registry::load().unwrap();
+        // Kupo + Ogmios (Kupmios) and the Yaci devnet both satisfy the floor.
+        for (infra, devnet) in [
+            (vec!["kupo".to_string(), "ogmios".to_string()], None),
+            (vec!["kupo".to_string()], Some("yaci".to_string())),
+        ] {
+            let args = InitArgs {
+                name: Some("devx-example".to_string()),
+                off_chain: Some("evolution".to_string()),
+                infra,
+                devnet,
+                dry_run: true,
+                ..InitArgs::default()
+            };
+            run_init(&args, &registry, true).expect("supported setup should scaffold");
+        }
+    }
+
+    #[test]
+    fn ignore_warning_still_downgrades_the_capability_floor() {
+        let registry = Registry::load().unwrap();
+        let args = InitArgs {
+            name: Some("devx-example".to_string()),
+            off_chain: Some("evolution".to_string()),
+            infra: vec!["kupo".to_string()],
+            dry_run: true,
+            ignore_warning: true,
+            ..InitArgs::default()
+        };
+        run_init(&args, &registry, true).expect("--ignore-warning should let the pair through");
+    }
+
+    #[test]
     fn fullstack_conflict_with_explicit_role_flag() {
         let registry = Registry::load().unwrap();
         let args = InitArgs {
