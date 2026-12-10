@@ -143,18 +143,22 @@ The seams today:
 | `u5c` | UTxORPC (gRPC) | Dolos | Apollo, Mesh |
 | `trp` | Tx3 Transaction Resolve Protocol | (self-hosted; Dolos/Demeter) | Tx3 |
 | `ogmios` | Ogmios JSON-RPC | Ogmios | Apollo, Blaze, Evolution, Lucid Evolution, Mesh |
-| `kupo` | Kupo HTTP | Kupo | Apollo, Blaze, Evolution, Lucid Evolution |
+| `kupo` | Kupo HTTP | Kupo | Apollo, Blaze, Lucid Evolution |
 
-`ogmios` + `kupo` together form a **Kupmios** provider; an off-chain tool that uses Kupmios lists both, and a match on either counts as usable (so a partial selection is allowed, not force-completed).
+`ogmios` + `kupo` together form a **Kupmios** provider: Kupo indexes the chain (query), Ogmios submits and evaluates transactions. Both halves are needed, so the gate matches on the **union** of served seams — listing `ogmios` and `kupo` on an off-chain tool means *either one alone* is enough to pass, which is only correct when that is genuinely true.
 
-A seam means "a **working** provider for the templates," not merely "an endpoint exists." Dolos, for instance, exposes a Blockfrost-compatible "minibf" API, but it omits tx evaluation (`/utils/txs/evaluate`), which off-chain Blockfrost providers need to budget script execution units — so Dolos declares `u5c` (its complete provider), not `blockfrost`. Declare a seam only when a tool can actually build the (script-based) reference example over it.
+It is not true for Evolution SDK: its Kupmios provider takes one Kupo URL **and** one Ogmios URL and splits the work between them, so Kupo by itself cannot submit or evaluate anything. `evolution.toml` therefore lists `blockfrost` and `ogmios` and **not** `kupo`, so that `--off-chain evolution --infra kupo` is rejected instead of scaffolding a project pointing Evolution at an indexer it can only read from. `templates/evolution/off-chain` has no Kupmios branch for the same reason — it has a Blockfrost branch (public Blockfrost, or a Yaci devnet serving the same API). Blaze, Apollo and Lucid Evolution do have a Kupmios code path, so `kupo` stays declared for them.
+
+A seam means "a **working** provider for the templates," not merely "an endpoint exists." Dolos, for instance, exposes a Blockfrost-compatible "minibf" API, but it omits tx evaluation (`/utils/txs/evaluate`), which off-chain Blockfrost providers need to budget script execution units — so Dolos declares `u5c` (its complete provider), not `blockfrost`. Declare a seam only when a tool can actually build the (script-based) reference example over it **using that provider alone**. A provider that only covers part of a pairing is not a seam you can declare unless your template handles that half on its own — because the gate matches on one seam, the selection it lets through is "this provider alone," not "these providers together."
 
 Declare what your tool consumes or serves:
 
 ```toml
 # An off-chain tool: which seam(s) it can consume.
 [compat]
-consumes = ["blockfrost", "kupo", "ogmios"]   # e.g. Evolution (Blockfrost + Kupmios)
+consumes = ["blockfrost", "kupo", "ogmios"]   # e.g. Blaze (Blockfrost + Kupmios + Ogmios alone)
+# Evolution lists ["blockfrost", "ogmios"]: Kupo is only half of its Kupmios
+# provider, so bare `kupo` isn't a seam it can use on its own.
 
 # A devnet or infra tool: which seam(s) it exposes to off-chain consumers.
 [compat]
