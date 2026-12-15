@@ -158,6 +158,15 @@ pub enum CliError {
     )]
     ProjectUnrecognized { dirs: Vec<String> },
 
+    #[error("no cardano-init project detected in '{path}'")]
+    #[diagnostic(
+        code(cardano_init::no_project_detected),
+        help(
+            "run add/remove from the project root (the directory that holds the component folders)."
+        )
+    )]
+    NoProjectDetected { path: String },
+
     #[error("can't add the {role} component: '{dir}/' already exists and isn't recognized")]
     #[diagnostic(
         code(cardano_init::slot_occupied),
@@ -317,6 +326,7 @@ impl CliError {
             | CliError::InvalidProjectName { .. }
             | CliError::NameRequired
             | CliError::ProjectUnrecognized { .. }
+            | CliError::NoProjectDetected { .. }
             | CliError::SlotOccupied { .. }
             | CliError::NothingToChange => 2,
 
@@ -350,6 +360,7 @@ impl CliError {
             CliError::InvalidProjectName { .. } => "invalid_project_name",
             CliError::NameRequired => "name_required",
             CliError::ProjectUnrecognized { .. } => "project_unrecognized",
+            CliError::NoProjectDetected { .. } => "no_project_detected",
             CliError::SlotOccupied { .. } => "slot_occupied",
             CliError::WorktreeDirty { .. } => "worktree_dirty",
             CliError::NothingToChange => "nothing_to_change",
@@ -406,6 +417,7 @@ impl CliError {
                 "remedy": "--ignore-warning",
             }),
             CliError::ProjectUnrecognized { dirs } => json!({ "dirs": dirs }),
+            CliError::NoProjectDetected { path } => json!({ "path": path }),
             CliError::SlotOccupied { role, dir } => json!({ "role": role, "dir": dir }),
             CliError::NoRolesSelected
             | CliError::FullstackConflict

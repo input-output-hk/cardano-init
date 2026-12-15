@@ -105,6 +105,7 @@ Stable `code`s, their exit category, and the `context` they carry. The `context`
 | `era_mismatch` | 2 | `{ eras: { "<era>": [tool_id, …], … }, remedy: "--allow-mismatch-eras" }` (the selected tools are parked on more than one ledger era; §3.2.3) |
 | `dir_exists` | 1 | `{ path }` (exists and non-empty) |
 | `project_unrecognized` | 2 | `{ dirs: [..] }` — `add`/`remove`/`edit` couldn't identify a component directory; fatal in `json`/non-interactive (never guesses) |
+| `no_project_detected` | 2 | `{ path }` — `add`/`remove` found no component directory in the cwd (e.g. run from inside a component folder); fatal in every mode |
 | `slot_occupied` | 2 | `{ role, dir }` — a create target directory already exists and isn't the recognized current component |
 | `nothing_to_change` | 2 | `{ }` — the requested edit is a no-op against the detected selection |
 | `worktree_dirty` | 1 | `{ path }` — uncommitted changes (or not a git repo) and no `--force` |
@@ -991,6 +992,7 @@ Error codes are defined in §2.5. This extends the init matrix (§12) for `add`/
 | 13 | Infra provider set changes | RE-RENDER `infra/` in place from the new set; other slots untouched. |
 | 14 | Unchanged slot (e.g. Aiken while off-chain changes) | KEEP — provably untouched (§15.5). |
 | 15 | Unrecognized/renamed/foreign component dir | Interactive: surfaced, then a confirm to proceed with the detected stack (the odd dir is left in place, ignored). Non-interactive: `project_unrecognized` (fatal). |
+| 15a | No component directory in the cwd (e.g. run from inside `on-chain/`, or an empty folder) | `no_project_detected` (fatal, every mode); nothing is written. Same rule as the doctor's "No Cardano project detected" (§9.6). |
 | 16 | Ambiguous detection (2+ tools match one dir) | Resolved by definitive-match tiebreak (§9.6): a single bare-path/manifest match wins over shared-file `contains` matches. Only if that leaves 2+ still tied is the dir treated as unrecognized. |
 | 17 | `infra/Justfile` hand-edited so providers unparseable | Recovered set shown in confirm; user corrects; non-interactive → treat as unrecognized. |
 | 18 | Unknown `cardano-up` package in `infra/Justfile` | Surfaced, not dropped; user confirms/removes. |

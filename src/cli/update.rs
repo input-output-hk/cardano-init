@@ -60,6 +60,14 @@ fn current_dir() -> PathBuf {
 fn detect_selection(cwd: &Path, registry: &Registry, json: bool) -> Result<Selection, CliError> {
     let recon = probe::reconstruct(cwd, registry);
 
+    // Not a project (e.g. run from inside a component folder): never treat it
+    // as an empty project and scaffold into it.
+    if !recon.project_detected {
+        return Err(CliError::NoProjectDetected {
+            path: cwd.display().to_string(),
+        });
+    }
+
     let problems: Vec<String> = recon
         .unrecognized
         .iter()
@@ -445,6 +453,21 @@ mod tests {
 
         let err = detect_selection(&root, &reg(), true).unwrap_err();
         assert!(matches!(err, CliError::ProjectUnrecognized { .. }));
+    }
+
+    #[test]
+    fn component_folder_is_not_a_project() {
+        // Running add/remove from inside a component folder must not treat it
+        // as an empty project (it would scaffold into it and overwrite its
+        // Justfile), in json and interactive mode alike.
+        let old = sel(vec![a(Role::OnChain, "aiken")]);
+        let (_tmp, root) = scaffolded(&old);
+        let sub = root.join("on-chain");
+
+        for json in [true, false] {
+            let err = detect_selection(&sub, &reg(), json).unwrap_err();
+            assert!(matches!(err, CliError::NoProjectDetected { .. }));
+        }
     }
 
     #[test]
