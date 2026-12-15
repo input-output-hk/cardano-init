@@ -59,6 +59,7 @@ A `--json` response has one of two shapes:
 | `era_mismatch` | 2 | `{ eras, remedy }` | The selected tools target different ledger eras; pass `--allow-mismatch-eras` to combine them. |
 | `incompatible_tools` | 2 | `{ tools, reason, compatible_providers, compatible_off_chain, remedy }` | The off-chain tool can't reach any selected provider. |
 | `project_unrecognized` | 2 | `{ dirs }` | `add` / `remove` couldn't identify a component directory. |
+| `no_project_detected` | 2 | `{ path }` | `add` / `remove` was run where there is no project, for example inside a component folder. Run it from the project root. |
 | `slot_occupied` | 2 | `{ role, dir }` | A target directory exists and isn't the recognized component. |
 | `nothing_to_change` | 2 | `{}` | The requested `add` / `remove` is a no-op. |
 | `dir_exists` | 1 | `{ path }` | The project directory already exists and isn't empty. |
