@@ -133,10 +133,11 @@ fn print_components(scan: &ScanResult, report: &Report, registry: &Registry) {
     for comp in &scan.components {
         let tool = registry.get(&comp.tool_id);
         let name = tool.map_or(comp.tool_id.as_str(), |t| t.name.as_str());
-        let mut tool_deps: Vec<&DepStatus> = doctor::component_deps(&comp.tool_id, registry)
-            .into_iter()
-            .filter_map(|(_, d)| deps.get(d.id.as_str()).copied())
-            .collect();
+        let mut tool_deps: Vec<&DepStatus> =
+            doctor::component_deps(&comp.tool_id, comp.kind.role(), registry)
+                .into_iter()
+                .filter_map(|(_, d)| deps.get(d.id.as_str()).copied())
+                .collect();
         tool_deps.sort_by_key(|d| d.id.as_str());
         tool_deps.dedup_by_key(|d| d.id.as_str());
         let missing: Vec<&str> = tool_deps

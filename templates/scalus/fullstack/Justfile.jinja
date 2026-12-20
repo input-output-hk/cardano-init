@@ -8,8 +8,8 @@
 # other components (devnet, formal-methods, infra) can consume it.
 #
 # Where transactions go is decided by the shared ../.env (see .env.example):
-#   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's `just dev`) → that
-#     devnet, with its built-in test wallet. No API key needed.
+#   • INDEXER_URL set (a local devnet, e.g. the devnet component's `just dev`)
+#     → that devnet, with a test wallet funded from its faucet. No API key needed.
 #   • INDEXER_URL absent → Demeter (needs DEMETER_API_KEY + MNEMONIC).
 
 # Compile the Scala sources and write the CIP-57 blueprint to ../{{ blueprint_path }}.
@@ -17,7 +17,7 @@ build:
     @sbt "runMain app.genBlueprint ../{{ blueprint_path }}"
 
 # Unit tests on the built-in emulator — no blockchain, milliseconds per test.
-# With a Yaci devnet running, the gift-card flow also runs on it.
+# With a local devnet running, the gift-card flow also runs on it.
 test:
     @sbt test
 

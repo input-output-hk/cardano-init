@@ -63,7 +63,7 @@ pub struct Requirement {
 /// it needs the union of every infra tool's deps. A `--contracts-library`
 /// project also needs [`CONTRACTS_LIBRARY_NODE_VERSION`].
 pub fn requirements<'a>(
-    tool_ids: impl IntoIterator<Item = &'a str>,
+    components: impl IntoIterator<Item = (Option<Role>, &'a str)>,
     contracts_library: bool,
     registry: &Registry,
 ) -> Vec<Requirement> {
@@ -86,8 +86,8 @@ pub fn requirements<'a>(
         BASE_DEP,
         VersionReq::parse(BASE_DEP_VERSION).as_ref(),
     );
-    for id in tool_ids {
-        for (tool, dep) in component_deps(id, registry) {
+    for (role, id) in components {
+        for (tool, dep) in component_deps(id, role, registry) {
             require(&dep.id, tool, dep.version.as_ref());
         }
     }
@@ -104,21 +104,30 @@ pub fn requirements<'a>(
         .collect()
 }
 
+/// The deps of one component: a tool in `role`, or the aggregated infra
+/// driver. `None` is a component with no single role (the fullstack
+/// `protocol/`), which needs the tool's own `system_deps`.
 pub fn component_deps<'a>(
     component_id: &str,
+    role: Option<Role>,
     registry: &'a Registry,
 ) -> Vec<(&'a str, &'a SystemDep)> {
-    let tools = if component_id == INFRA_DRIVER_ID {
-        registry.tools_for_role(Role::Infrastructure)
+    let (tools, role) = if component_id == INFRA_DRIVER_ID {
+        (
+            registry.tools_for_role(Role::Infrastructure),
+            Some(Role::Infrastructure),
+        )
     } else {
-        registry.get(component_id).into_iter().collect()
+        (registry.get(component_id).into_iter().collect(), role)
     };
     tools
         .into_iter()
         .flat_map(|tool| {
-            tool.system_deps
-                .iter()
-                .map(move |dep| (tool.id.as_str(), dep))
+            let deps = match role {
+                Some(role) => tool.role_deps(role),
+                None => &tool.system_deps,
+            };
+            deps.iter().map(move |dep| (tool.id.as_str(), dep))
         })
         .collect()
 }
@@ -442,7 +451,7 @@ pub fn present_tooling(
             registry
                 .all_tools()
                 .iter()
-                .flat_map(|t| t.system_deps.iter().map(|d| d.id.clone())),
+                .flat_map(|t| t.all_system_deps().map(|d| d.id.clone())),
         )
         .filter(|id| catalog.get(id).is_some_and(|r| dep_present(r, env)))
         .collect();
@@ -754,11 +763,32 @@ mod tests {
         );
     }
 
+    /// Components with no role, which need each tool's own `system_deps`.
+    fn untyped<'a>(ids: &'a [&'a str]) -> impl Iterator<Item = (Option<Role>, &'a str)> {
+        ids.iter().map(|id| (None, *id))
+    }
+
+    #[test]
+    fn a_role_with_its_own_deps_needs_only_those() {
+        let registry = Registry::load().unwrap();
+        let ids = |role| -> Vec<String> {
+            requirements([(Some(role), "dingo")], false, &registry)
+                .into_iter()
+                .map(|r| r.id)
+                .collect()
+        };
+        assert_eq!(ids(Role::Devnet), vec!["just", "node"]);
+        let infra = ids(Role::Infrastructure);
+        assert!(infra.contains(&"docker".to_string()));
+        assert!(infra.contains(&"cardano-up".to_string()));
+        assert!(!infra.contains(&"node".to_string()));
+    }
+
     #[test]
     fn requirements_dedup_sort_and_include_base_pin() {
         let registry = Registry::load().unwrap();
         // aiken → ["aiken"], meshjs → ["node"]; plus the base dep "just".
-        let required = requirements(["meshjs", "aiken", "meshjs"], false, &registry);
+        let required = requirements(untyped(&["meshjs", "aiken", "meshjs"]), false, &registry);
         let ids: Vec<&str> = required.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["aiken", "just", "node"]);
         let just = required.iter().find(|r| r.id == BASE_DEP).unwrap();
@@ -770,7 +800,7 @@ mod tests {
     #[test]
     fn requirements_for_yaci_include_its_cli_pin() {
         let registry = Registry::load().unwrap();
-        let required = requirements(["yaci"], false, &registry);
+        let required = requirements(untyped(&["yaci"]), false, &registry);
         let yaci = required.iter().find(|r| r.id == "yaci-devkit").unwrap();
         assert_eq!(yaci.version, VersionReq::parse("0.12"));
         assert!(required.iter().any(|r| r.id == "node"));
@@ -792,7 +822,7 @@ mod tests {
 
     fn required_version(tools: &[&str], dep: &str) -> Option<VersionReq> {
         let registry = Registry::load().unwrap();
-        requirements(tools.iter().copied(), false, &registry)
+        requirements(untyped(tools), false, &registry)
             .into_iter()
             .find(|r| r.id == dep)
             .unwrap_or_else(|| panic!("{tools:?} should require {dep}"))
@@ -802,7 +832,7 @@ mod tests {
     #[test]
     fn contracts_library_raises_the_node_floor() {
         let registry = Registry::load().unwrap();
-        let node = requirements(["aiken", "meshjs"], true, &registry)
+        let node = requirements(untyped(&["aiken", "meshjs"]), true, &registry)
             .into_iter()
             .find(|r| r.id == "node")
             .unwrap();
@@ -932,7 +962,7 @@ mod tests {
     #[test]
     fn requirements_resolve_infra_driver_to_union() {
         let registry = Registry::load().unwrap();
-        let required = requirements([INFRA_DRIVER_ID], false, &registry);
+        let required = requirements(untyped(&[INFRA_DRIVER_ID]), false, &registry);
         let ids: Vec<&str> = required.iter().map(|r| r.id.as_str()).collect();
         assert!(ids.contains(&"just"));
         assert!(ids.contains(&"docker"));
@@ -1047,7 +1077,7 @@ mod tests {
     #[test]
     fn infra_component_needs_every_infra_tools_deps() {
         let registry = crate::registry::loader::Registry::load().unwrap();
-        let ids: Vec<&str> = component_deps(INFRA_DRIVER_ID, &registry)
+        let ids: Vec<&str> = component_deps(INFRA_DRIVER_ID, None, &registry)
             .into_iter()
             .map(|(_, dep)| dep.id.as_str())
             .collect();
@@ -1080,7 +1110,7 @@ mod tests {
             "base dep '{BASE_DEP}' must have a recipe"
         );
         for tool in registry.all_tools() {
-            for dep in &tool.system_deps {
+            for dep in tool.all_system_deps() {
                 assert!(
                     cat.get(&dep.id).is_some(),
                     "tool '{}' requires dep '{}' with no registry/deps.toml entry",

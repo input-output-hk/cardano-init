@@ -7,14 +7,15 @@ import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
 import {
   createLucid,
   createProviderLucid,
-  topupOnDevnet,
+  fundOnDevnet,
   walletAddress,
   type GiftCardEnv,
+  type ProviderConfig,
 } from "./node.js";
 
 // End-to-end integration test: a full mint→lock→redeem round-trip against a
-// real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
-// available and the on-chain blueprint has been built:
+// real local devnet (Yaci DevKit or Dingo). It is gated so it runs ONLY when a
+// devnet is available and the on-chain blueprint has been built:
 //
 //   • INDEXER_URL — written to ../.env by `just -f devnet/Justfile dev`, or
 //     exported by the devnet component's ephemeral `just test`.
@@ -30,6 +31,12 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
+const fundScript = (process.env.DEVNET_FUND_SCRIPT ?? "").trim();
+// Yaci DevKit publishes YACI_ADMIN_URL; any other devnet a funding script.
+const provider: ProviderConfig =
+  fundScript && !process.env.YACI_ADMIN_URL?.trim()
+    ? { kind: "devnet", baseUrl: indexerUrl, fundScript }
+    : { kind: "yaci", baseUrl: indexerUrl, adminUrl };
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 // When set (by the end-to-end CI smoke test), a skip is a failure — but only
@@ -41,7 +48,7 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
-  describe("GiftCard round-trip on a Yaci devnet", () => {
+  describe("GiftCard round-trip on a local devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
       throw new Error(
         "Devnet is live but no bundled blueprint — build the on-chain component first.",
@@ -54,13 +61,13 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const env: GiftCardEnv = {
   network: "preprod",
-  provider: { kind: "yaci", baseUrl: indexerUrl, adminUrl },
+  provider,
   // A throwaway devnet mnemonic — funded from the faucet, never a real seed.
   mnemonic:
     "test test test test test test test test test test test test test test test test test test test test test test test sauce",
 };
 
-(canRun ? describe : describe.skip)("GiftCard round-trip on a Yaci devnet", () => {
+(canRun ? describe : describe.skip)("GiftCard round-trip on a local devnet", () => {
   it(
     "mints + locks a gift card, then redeems it",
     async () => {
@@ -68,11 +75,10 @@ const env: GiftCardEnv = {
       const contract = new GiftCardContract({ lucid });
 
       // Fund from the faucet: a small UTxO usable as collateral + a large one to
-      // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. Wait until both
-      // UTxOs are indexed before building a transaction.
+      // spend. Wait until both UTxOs are indexed before building a transaction.
       const address = await walletAddress(lucid);
-      await topupOnDevnet(env.provider, address, 10); // collateral
-      await topupOnDevnet(env.provider, address, 10_000); // funds
+      expect(await fundOnDevnet(env.provider, address, 10_000_000n)).toBe(true); // collateral
+      expect(await fundOnDevnet(env.provider, address, 1_000_000_000n)).toBe(true); // funds
       let utxos = await lucid.wallet().getUtxos();
       for (let i = 0; utxos.length < 2 && i < 60; i++) {
         await wait(1000);

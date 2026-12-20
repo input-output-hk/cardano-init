@@ -345,6 +345,14 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_dingo_devnet_only() {
+        assert_snapshot(
+            "dingo_devnet_only",
+            &sel(vec![a(Role::Devnet, "dingo")], Network::Preview, false),
+        );
+    }
+
+    #[test]
     fn snapshot_offchain_only() {
         assert_snapshot(
             "offchain_only",

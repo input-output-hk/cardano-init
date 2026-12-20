@@ -1,0 +1,43 @@
+# Devnet component (Dingo) — local single-node chain + Blockfrost API
+# Part of {{ project_name }}
+#
+# This component lives at devnet/, so the project root is one level up (../).
+#
+# Dingo runs a private single-node Cardano chain (`dingo devnet`) with a
+# Blockfrost-compatible API at http://127.0.0.1:3000/api/v0/ and a funded
+# faucet. It runs from npm (`npx @blinklabs/dingo`), so it needs only Node 22+.
+#
+#   just test   SELF-CONTAINED: starts a throwaway chain, runs the integration
+#               tests against it, then tears it down. Without Node 22+ it skips
+#               and passes, so CI without it stays green.
+#   just dev    start a PERSISTENT chain (kept in .dingo-devnet/) and write its
+#               connection details and funding script into ../.env. Off-chain
+#               components read those and connect automatically.
+
+build:
+    @echo "Nothing to build — Dingo runs from npm when the devnet starts."
+    @echo "Run 'just test' for an integration test or 'just dev' for a persistent devnet."
+
+# Start a throwaway devnet, run the integration tests, and tear it down (always).
+test:
+    @sh scripts/devnet-test.sh
+
+# Start or resume the PERSISTENT devnet and publish its connection details to
+# ../.env. Long-running: Ctrl-C to stop; `just clean` discards the chain.
+dev:
+    @node scripts/set-env.mjs
+    @echo "Starting the Dingo devnet (Ctrl-C to stop) ..."
+    @sh scripts/dingo.sh "$(pwd)/.dingo-devnet/state"
+
+# Pay LOVELACE from the faucet to ADDRESS on the running devnet (default 100 ADA).
+fund address lovelace="100000000":
+    @node scripts/fund.mjs '{{ "{{address}}" }}' '{{ "{{lovelace}}" }}'
+
+# Print the faucet's address on the running devnet.
+faucet-address:
+    @cat .dingo-devnet/state/cardano/keys/faucet.addr
+
+# Discard the persistent chain and clear the connection details from ../.env.
+clean:
+    @rm -rf .dingo-devnet .dingo-devnet.log
+    @node scripts/set-env.mjs --clear

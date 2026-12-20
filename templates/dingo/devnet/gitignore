@@ -1,0 +1,3 @@
+# Dingo devnet state: the chain database, generated genesis and test keys.
+/.dingo-devnet/
+/.dingo-devnet.log

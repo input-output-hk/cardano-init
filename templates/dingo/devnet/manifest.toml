@@ -1,0 +1,34 @@
+[manifest]
+summary = "Dingo local devnet — `test` starts a throwaway single-node chain with `dingo devnet`, runs the integration tests against it, and tears it down; `dev` starts a persistent devnet and writes its connection details and funding script to .env"
+
+[[files]]
+source = "Justfile.jinja"
+dest = "Justfile"
+
+[[files]]
+source = "README.md"
+dest = "README.md"
+
+[[files]]
+source = "gitignore"
+dest = ".gitignore"
+
+[[files]]
+source = "integration.test.mjs"
+dest = "integration.test.mjs"
+
+[[files]]
+source = "scripts/devnet-test.sh"
+dest = "scripts/devnet-test.sh"
+
+[[files]]
+source = "scripts/dingo.sh"
+dest = "scripts/dingo.sh"
+
+[[files]]
+source = "scripts/fund.mjs"
+dest = "scripts/fund.mjs"
+
+[[files]]
+source = "scripts/set-env.mjs"
+dest = "scripts/set-env.mjs"

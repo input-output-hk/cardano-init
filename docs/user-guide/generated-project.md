@@ -70,9 +70,11 @@ OGMIOS_URL=
 TX_SUBMIT_URL=
 DOLOS_GRPC_URL=
 CARDANO_NODE_API_URL=
+# A devnet's funding script, run as `node <script> <address> <lovelace>`.
+DEVNET_FUND_SCRIPT=
 ```
 
-The values start empty. A component that starts a local endpoint (a devnet such as Yaci DevKit, or an [infrastructure provider](infrastructure.md)) fills them in during its `dev` task. When a value is empty, the components that read it keep working, for example by connecting to a public provider.
+The values start empty. A component that starts a local endpoint (a devnet such as Yaci DevKit or Dingo, or an [infrastructure provider](infrastructure.md)) fills them in during its `dev` task. When a value is empty, the components that read it keep working, for example by connecting to a public provider.
 
 ## `AGENTS.md`
 

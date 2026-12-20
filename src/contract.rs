@@ -35,3 +35,7 @@ pub const ENV_TX_SUBMIT_URL: &str = "TX_SUBMIT_URL";
 pub const ENV_DOLOS_GRPC_URL: &str = "DOLOS_GRPC_URL";
 /// cardano-node-api gRPC endpoint; seeded empty.
 pub const ENV_CARDANO_NODE_API_URL: &str = "CARDANO_NODE_API_URL";
+/// A devnet's funding script, a Node script run as
+/// `node <script> <address> <lovelace>` that returns once the payment is
+/// indexed; seeded empty. Written by a devnet that funds wallets this way.
+pub const ENV_DEVNET_FUND_SCRIPT: &str = "DEVNET_FUND_SCRIPT";

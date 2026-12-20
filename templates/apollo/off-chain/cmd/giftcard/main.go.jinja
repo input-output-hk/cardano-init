@@ -106,7 +106,7 @@ func create(ctx context.Context, tokenName string, lovelace int64) error {
 	if err != nil {
 		return err
 	}
-	// On a local Yaci devnet, fund the wallet from the faucet first.
+	// On a local devnet, fund the wallet from the faucet first.
 	funded, err := client.FundFromFaucet(ctx)
 	if err != nil {
 		return err

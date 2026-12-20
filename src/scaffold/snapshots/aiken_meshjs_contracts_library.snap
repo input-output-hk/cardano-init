@@ -282,7 +282,7 @@ CARDANO_NETWORK=preview
 # Chain connection details.
 # Populated by whichever component provisions a local endpoint during its
 # `just dev` — an infrastructure service, or a local devnet such as Yaci DevKit
-# in the devnet role. Left empty otherwise, so consumers always find the keys
+# or Dingo in the devnet role. Left empty otherwise, so consumers always find the keys
 # at a stable, predictable location and degrade gracefully when they're blank.
 INDEXER_URL=
 INDEXER_PORT=
@@ -292,6 +292,8 @@ OGMIOS_URL=
 TX_SUBMIT_URL=
 DOLOS_GRPC_URL=
 CARDANO_NODE_API_URL=
+# A devnet's funding script, run as `node <script> <address> <lovelace>`.
+DEVNET_FUND_SCRIPT=
 
 === blueprint/.gitkeep ===
 
@@ -766,8 +768,8 @@ clean:
 # shared ../.env.
 
 # Where transactions go is decided by ../.env, not here:
-#   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's `just dev`) → that
-#     devnet is used and DEMETER_API_KEY is NOT needed.
+#   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's or Dingo's
+#     `just dev`) → that devnet is used and DEMETER_API_KEY is NOT needed.
 #   • INDEXER_URL absent → Demeter is used and DEMETER_API_KEY below
 #     is required.
 
@@ -1483,7 +1485,9 @@ export class ProtocolSettings {
 }
 
 === off-chain/src/node.ts ===
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { promisify } from "node:util";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -1514,15 +1518,17 @@ const demeterUrl = (network: Network, apiKey: string) =>
 // shared ../.env, which is the cardano-init interface contract's connection
 // seam — this code never names the tool that wrote it:
 //
-//   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no API key is
-//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
+//   • INDEXER_URL set → a local devnet is up. Its Blockfrost-compatible API
+//     needs no API key. Yaci DevKit also publishes YACI_ADMIN_URL, its faucet,
+//     so it gets a YaciProvider; any other devnet a BlockfrostProvider, and it
+//     funds wallets through the script it publishes as DEVNET_FUND_SCRIPT.
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
 export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
+  | { kind: "devnet"; url: string }
   | { kind: "blockfrost"; url: string };
 
 export type GiftCardEnv = {
@@ -1566,7 +1572,9 @@ export function loadEnv(
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
-    provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
+    provider = adminUrl
+      ? { kind: "yaci", url: indexerUrl, adminUrl }
+      : { kind: "devnet", url: indexerUrl.replace(/\/+$/, "") };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
     if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
@@ -1614,7 +1622,7 @@ export async function resolveNetwork(
   env: GiftCardEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
-  if (env.provider.kind !== "yaci") return env.network;
+  if (env.provider.kind === "blockfrost") return env.network;
 
   let slotLengthMs = 1000;
   let epochLength = 432000;
@@ -1625,7 +1633,7 @@ export async function resolveNetwork(
     if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
     if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
   } catch {
-    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
+    // No genesis endpoint: keep the devnet default of 1 s slots.
   }
   const block = await provider.get("blocks/latest");
   const slot = Number(block?.slot);
@@ -1662,7 +1670,7 @@ export function saveDeployment(
 }
 
 /**
- * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
+ * Wire up a provider (a local devnet or Demeter, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
 export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
@@ -1764,20 +1772,26 @@ export async function waitUntil(
 }
 
 /**
- * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
- * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
- * devnet's `just dev`.
+ * On a local devnet, fund an address from its faucet so a fresh wallet has
+ * something to spend: through the devnet's DEVNET_FUND_SCRIPT when it
+ * publishes one, else Yaci DevKit's top-up API. Returns false, doing nothing,
+ * off a devnet (on Demeter, use a pre-funded wallet).
  *
- * `ada` is the amount in **ADA** (Yaci's topup unit), not lovelace.
+ * Both routes return once the payment is on chain.
  */
-export async function topupOnDevnet(
+export async function fundOnDevnet(
   provider: ChainProvider,
   address: string,
-  ada: string,
+  lovelace: bigint,
 ): Promise<boolean> {
+  const script = (process.env.DEVNET_FUND_SCRIPT ?? "").trim();
+  if (script) {
+    await promisify(execFile)(process.execPath, [script, address, lovelace.toString()]);
+    return true;
+  }
   if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
+    // Yaci's top-up takes whole ADA.
+    await provider.addressTopup(address, (lovelace / 1_000_000n).toString());
     return true;
   }
   return false;
@@ -1802,12 +1816,12 @@ import {
   createGiftCardContractFromEnv,
   createWalletFromEnv,
   DEPLOYMENT_FILE,
+  fundOnDevnet,
   type GiftCardEnv,
   loadDeployment,
   loadEnv,
   resolveNetwork,
   saveDeployment,
-  topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
@@ -1899,10 +1913,10 @@ async function settingsInit(applyDelay: number): Promise<void> {
   const env = requireEnv();
   const { wallet, provider } = await createWalletFromEnv(env);
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
+  // On a local devnet, fund the wallet from the faucet so a fresh wallet has
+  // funds + collateral. No-op (and not needed) on Demeter.
   const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
+  if (await fundOnDevnet(provider, address, 1_000_000_000n)) {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
@@ -1965,7 +1979,7 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const { contract, wallet, provider } = await connect();
 
   const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
+  const topped = await fundOnDevnet(provider, address, 1_000_000_000n); // 1,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
   const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
@@ -2199,19 +2213,26 @@ describe("ProtocolSettings off-chain", () => {
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet, YaciProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
+import {
+  createProvider,
+  fundOnDevnet,
+  type ProviderConfig,
+  resolveNetwork,
+  waitForTx,
+  waitUntil,
+} from "./node.js";
 import type { BuiltTx } from "@meshsdk/core";
 
 import { launchSettings, ProtocolSettings } from "./settings.js";
 
-// End-to-end integration test against a real local devnet (Yaci DevKit):
-// launch a Settings instance, lock a gift card, pause the protocol (redeeming
-// is then rejected), unpause it, and redeem. It is gated so it runs ONLY when a
-// devnet is available and the on-chain blueprint has been built:
+// End-to-end integration test against a real local devnet (Yaci DevKit or
+// Dingo): launch a Settings instance, lock a gift card, pause the protocol
+// (redeeming is then rejected), unpause it, and redeem. It is gated so it runs
+// ONLY when a devnet is available and the on-chain blueprint has been built:
 //
 //   • INDEXER_URL — written to ../.env by `just -f devnet/Justfile dev`, or
 //     exported by the devnet component's ephemeral `just test`.
@@ -2227,6 +2248,10 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
+// A devnet that publishes a funding script is not Yaci DevKit.
+const providerConfig: ProviderConfig = (process.env.DEVNET_FUND_SCRIPT ?? "").trim()
+  ? { kind: "devnet", url: indexerUrl.replace(/\/+$/, "") }
+  : { kind: "yaci", url: indexerUrl, adminUrl };
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 // When set (by the end-to-end CI smoke test), a skip is a failure — but only
@@ -2235,7 +2260,7 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
-  describe("GiftCard + Settings on a Yaci devnet", () => {
+  describe("GiftCard + Settings on a local devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
       throw new Error(
         "Devnet is live but no bundled blueprint — build the on-chain component first.",
@@ -2269,9 +2294,9 @@ async function poll<T>(
   throw new Error("timed out waiting for the devnet to reach the expected state");
 }
 
-(canRun ? describe : describe.skip)("GiftCard + Settings on a Yaci devnet", () => {
+(canRun ? describe : describe.skip)("GiftCard + Settings on a local devnet", () => {
   it("redeems only while the protocol is not paused", async () => {
-    const provider = new YaciProvider(indexerUrl, adminUrl);
+    const provider = createProvider(providerConfig);
 
     // A fresh throwaway wallet — no seed phrase needed, the devnet faucet funds
     // it. (brew() returns the mnemonic words; tolerate string or string[].)
@@ -2287,10 +2312,10 @@ async function poll<T>(
     const address = await wallet.getChangeAddress();
 
     // Fund from the faucet: a small UTxO usable as collateral + large ones to
-    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace.
-    await provider.addressTopup(address, "10"); // collateral
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    // spend.
+    expect(await fundOnDevnet(provider, address, 10_000_000n)).toBe(true); // collateral
+    expect(await fundOnDevnet(provider, address, 1_000_000_000n)).toBe(true);
+    expect(await fundOnDevnet(provider, address, 1_000_000_000n)).toBe(true);
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 3,
@@ -2300,7 +2325,7 @@ async function poll<T>(
       {
         network: "preview",
         networkId: 0,
-        provider: { kind: "yaci", url: indexerUrl, adminUrl },
+        provider: providerConfig,
         mnemonic: words,
       },
       provider,

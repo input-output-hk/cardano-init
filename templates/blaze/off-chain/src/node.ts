@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { promisify } from "node:util";
 
 import { config as loadDotenv } from "dotenv";
 import { Unwrapped } from "@blaze-cardano/ogmios";
@@ -40,12 +42,16 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //   • INDEXER_URL + YACI_ADMIN_URL → a local Yaci devnet. Yaci serves a
 //     Blockfrost-compatible API; its admin API supplies the devnet's slot
 //     config and a faucet that funds wallets.
+//   • INDEXER_URL + DEVNET_FUND_SCRIPT → any other local devnet (e.g. Dingo).
+//     Its Blockfrost-compatible `/genesis` supplies the slot config, and the
+//     script it publishes funds wallets.
 //   • INDEXER_URL + OGMIOS_URL → Kupo (INDEXER_URL) + Ogmios: a Kupmios provider.
 //   • INDEXER_URL alone → a local Blockfrost-compatible endpoint (e.g. Dingo).
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
 export type ProviderConfig =
   | { kind: "yaci"; baseUrl: string; adminUrl: string }
+  | { kind: "devnet"; baseUrl: string; fundScript: string }
   | { kind: "kupmios"; kupoUrl: string; ogmiosUrl: string }
   | { kind: "blockfrost"; baseUrl: string };
 
@@ -84,6 +90,7 @@ export function loadEnv(
   const indexerUrl = trimSlash((process.env.INDEXER_URL ?? "").trim());
   const adminUrl = trimSlash((process.env.YACI_ADMIN_URL ?? "").trim());
   const ogmiosUrl = trimSlash((process.env.OGMIOS_URL ?? "").trim());
+  const fundScript = (process.env.DEVNET_FUND_SCRIPT ?? "").trim();
 
   const missing: string[] = [];
   if (!(network in BLAZE_NETWORKS))
@@ -93,6 +100,8 @@ export function loadEnv(
   let provider: ProviderConfig;
   if (indexerUrl && adminUrl) {
     provider = { kind: "yaci", baseUrl: indexerUrl, adminUrl };
+  } else if (indexerUrl && fundScript) {
+    provider = { kind: "devnet", baseUrl: indexerUrl, fundScript };
   } else if (indexerUrl && ogmiosUrl) {
     provider = { kind: "kupmios", kupoUrl: indexerUrl, ogmiosUrl };
   } else if (indexerUrl) {
@@ -167,6 +176,22 @@ export async function fetchYaciSlotConfig(adminUrl: string): Promise<Core.SlotCo
   };
 }
 
+/**
+ * Read a devnet's genesis from its Blockfrost-compatible `/genesis` and turn it
+ * into a Blaze `SlotConfig`. The devnet starts directly in a Shelley-based era,
+ * so slot 0 is at `system_start` with a constant slot length.
+ */
+export async function fetchDevnetSlotConfig(baseUrl: string): Promise<Core.SlotConfig> {
+  const res = await fetch(`${trimSlash(baseUrl)}/genesis`);
+  if (!res.ok) throw new Error(`Fetching devnet genesis failed: HTTP ${res.status}`);
+  const genesis = (await res.json()) as { system_start: number; slot_length: number };
+  return {
+    zeroTime: genesis.system_start * 1000, // seconds → milliseconds
+    zeroSlot: 0,
+    slotLength: genesis.slot_length * 1000, // seconds → milliseconds
+  };
+}
+
 /** Ogmios speaks JSON-RPC over WebSocket; accept an http(s):// URL too. */
 const toWebSocketUrl = (url: string) => url.replace(/^http(s?):\/\//, "ws$1://");
 
@@ -182,6 +207,12 @@ export async function createProvider(
         baseUrl: provider.baseUrl,
         network,
         slotConfig: await fetchYaciSlotConfig(provider.adminUrl),
+      });
+    case "devnet":
+      return new LocalBlockfrost({
+        baseUrl: provider.baseUrl,
+        network,
+        slotConfig: await fetchDevnetSlotConfig(provider.baseUrl),
       });
     case "kupmios":
       return new Kupmios(
@@ -247,20 +278,30 @@ export async function walletAddress(blaze: Blaze<Provider, Wallet>): Promise<str
 }
 
 /**
- * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on any other provider (use a pre-funded
- * wallet there). `ada` is the amount in **ADA** (Yaci's topup unit).
+ * On a local devnet, fund an address from its faucet so a fresh wallet has
+ * something to spend: through the devnet's DEVNET_FUND_SCRIPT, or Yaci
+ * DevKit's top-up API. Returns false, doing nothing, on any other provider
+ * (use a pre-funded wallet there).
  */
-export async function topupOnDevnet(
+export async function fundOnDevnet(
   provider: ProviderConfig,
   address: string,
-  ada: number,
+  lovelace: bigint,
 ): Promise<boolean> {
+  if (provider.kind === "devnet") {
+    await promisify(execFile)(process.execPath, [
+      provider.fundScript,
+      address,
+      lovelace.toString(),
+    ]);
+    return true;
+  }
   if (provider.kind !== "yaci") return false;
   const res = await fetch(`${trimSlash(provider.adminUrl)}/local-cluster/api/addresses/topup`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address, adaAmount: ada }),
+    // Yaci's top-up takes whole ADA.
+    body: JSON.stringify({ address, adaAmount: Number(lovelace / 1_000_000n) }),
   });
   if (!res.ok) {
     throw new Error(`Devnet faucet topup failed: HTTP ${res.status}`);

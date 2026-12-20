@@ -15,18 +15,18 @@ import (
 	"{{ project_name }}/off-chain/internal/poll"
 )
 
-// A full mint → lock → redeem round-trip against a local Yaci DevKit devnet.
-// It runs only when a Yaci devnet is up and a blueprint is bundled:
+// A full mint → lock → redeem round-trip against a local devnet (Yaci DevKit
+// or Dingo). It runs only when a devnet is up and a blueprint is bundled:
 //
-//   - INDEXER_URL and YACI_ADMIN_URL: exported by the Yaci devnet component's
-//     ephemeral `just test`, or written to ../.env by its `just dev`. The
-//     admin URL is what funds the throwaway wallet from the faucet, so other
-//     indexers (Dingo, Kupo) that set only INDEXER_URL are skipped.
+//   - INDEXER_URL, and a faucet to fund the throwaway wallet: YACI_ADMIN_URL
+//     from Yaci DevKit or DEVNET_FUND_SCRIPT from any other devnet. The devnet
+//     component's ephemeral `just test` exports them, and its `just dev`
+//     writes them to ../.env. An indexer with neither (Kupo) is skipped.
 //   - a bundled blueprint: produced by the on-chain `just build`.
 //
 // Otherwise it skips, so `just test` stays green without a devnet. Under
 // CARDANO_INIT_REQUIRE_DEVNET (the end-to-end CI smoke test), a live devnet
-// with no bundled blueprint is a failure instead of a skip.
+// that cannot run the round trip is a failure instead of a skip.
 
 // A throwaway devnet mnemonic, funded from the faucet. Never a real seed.
 const devnetMnemonic = "test test test test test test test test test test test test " +
@@ -40,14 +40,15 @@ func TestRoundTripOnDevnet(t *testing.T) {
 	if lookup("INDEXER_URL") == "" {
 		t.Skip("no devnet (INDEXER_URL unset); the devnet component's `just test` runs this against an ephemeral devnet")
 	}
-	if lookup("YACI_ADMIN_URL") == "" {
-		t.Skip("not a Yaci devnet (YACI_ADMIN_URL unset); this round-trip needs the Yaci faucet to fund its wallet")
+	skip := t.Skip
+	if os.Getenv("CARDANO_INIT_REQUIRE_DEVNET") != "" {
+		skip = t.Fatal
+	}
+	if lookup("YACI_ADMIN_URL") == "" && lookup("DEVNET_FUND_SCRIPT") == "" {
+		skip("the devnet publishes no faucet (YACI_ADMIN_URL or DEVNET_FUND_SCRIPT); this round-trip needs one to fund its wallet")
 	}
 	if !giftcard.HasBundledBlueprint() {
-		if os.Getenv("CARDANO_INIT_REQUIRE_DEVNET") != "" {
-			t.Fatal("devnet is live but no blueprint is bundled; build the on-chain component first")
-		}
-		t.Skip("no blueprint bundled")
+		skip("devnet is live but no blueprint is bundled; build the on-chain component first")
 	}
 
 	// Use the devnet from the environment, with a throwaway wallet.

@@ -12,21 +12,35 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration.*
 import scala.util.Try
 
-/** Creates and redeems a gift card on a live Yaci devnet. Skipped when none is running. */
+/** Creates and redeems a gift card on a live local devnet. Skipped when none is running. */
 class TransactionsDevnetTest extends AnyFunSuite {
     private val env = DotEnv.load()
-    private val adminUrl = env.get("YACI_ADMIN_URL").map(_.trim).filter(_.nonEmpty)
-    private val requireDevnet = env.get("CARDANO_INIT_REQUIRE_DEVNET").exists(_.trim.nonEmpty)
+    private def get(key: String): Option[String] = env.get(key).map(_.trim).filter(_.nonEmpty)
+    private val indexerUrl = get("INDEXER_URL")
+    private val adminUrl = get("YACI_ADMIN_URL")
+    private val fundScript = get("DEVNET_FUND_SCRIPT")
+    // With a devnet published, CARDANO_INIT_REQUIRE_DEVNET turns every skip below into a failure.
+    private val requireDevnet = get("CARDANO_INIT_REQUIRE_DEVNET").isDefined && indexerUrl.isDefined
+
+    private def requireOrSkip(condition: Boolean, reason: String): Unit =
+        if requireDevnet then assert(condition, reason) else assume(condition, reason)
 
     test("a gift card can be created and redeemed on the devnet") {
-        assume(adminUrl.isDefined, "no Yaci devnet is running")
-        assume(requireDevnet || reachable(adminUrl.get), "the Yaci devnet in .env is not reachable")
-        val appCtx = AppCtx.yaciDevKit("Gift Card")
+        assume(indexerUrl.isDefined, "no local devnet is running")
+        requireOrSkip(
+          adminUrl.isDefined || fundScript.isDefined,
+          "the devnet publishes no faucet (YACI_ADMIN_URL or DEVNET_FUND_SCRIPT)"
+        )
+        requireOrSkip(
+          reachable(adminUrl.getOrElse(indexerUrl.get)),
+          "the local devnet in .env is not reachable"
+        )
+        val appCtx = AppCtx.fromEnv("Gift Card")
         val txBuilder = Transactions(appCtx)
 
-        // Yaci's faucet takes ADA. One small UTxO for collateral and a large one to spend.
-        topup(appCtx.address.encode.get, 10)
-        topup(appCtx.address.encode.get, 10000)
+        // One small UTxO for collateral and a large one to spend.
+        assert(AppCtx.fundOnDevnet(appCtx.address.encode.get, 10_000_000L))
+        assert(AppCtx.fundOnDevnet(appCtx.address.encode.get, 1_000_000_000L))
         eventually("the faucet funds to be indexed") {
             val utxos = appCtx.provider.findUtxos(appCtx.address).await(30.seconds)
             utxos.toOption.filter(_.size >= 2).toRight("wallet not funded yet")
@@ -51,16 +65,6 @@ class TransactionsDevnetTest extends AnyFunSuite {
     private def reachable(url: String): Boolean = {
         val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).build()
         Try(HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding())).isSuccess
-    }
-
-    private def topup(address: String, ada: Int): Unit = {
-        val request = HttpRequest
-            .newBuilder(URI.create(s"${adminUrl.get.stripSuffix("/")}/local-cluster/api/addresses/topup"))
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(s"""{"address":"$address","adaAmount":$ada}"""))
-            .build()
-        val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
-        assert(response.statusCode() == 200, s"faucet topup failed: ${response.body()}")
     }
 
     private def eventually[A](what: String)(attempt: => Either[String, A]): A = {

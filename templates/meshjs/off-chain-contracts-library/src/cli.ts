@@ -3,12 +3,12 @@ import {
   createGiftCardContractFromEnv,
   createWalletFromEnv,
   DEPLOYMENT_FILE,
+  fundOnDevnet,
   type GiftCardEnv,
   loadDeployment,
   loadEnv,
   resolveNetwork,
   saveDeployment,
-  topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
@@ -100,10 +100,10 @@ async function settingsInit(applyDelay: number): Promise<void> {
   const env = requireEnv();
   const { wallet, provider } = await createWalletFromEnv(env);
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
+  // On a local devnet, fund the wallet from the faucet so a fresh wallet has
+  // funds + collateral. No-op (and not needed) on Demeter.
   const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
+  if (await fundOnDevnet(provider, address, 1_000_000_000n)) {
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
   }
 
@@ -166,7 +166,7 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const { contract, wallet, provider } = await connect();
 
   const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
+  const topped = await fundOnDevnet(provider, address, 1_000_000_000n); // 1,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
   const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });

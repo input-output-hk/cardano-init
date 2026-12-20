@@ -34,7 +34,7 @@ Deliverables below are tracked as checklists (`[ ]` = not yet done).
 - [x] **On-chain:** Aiken; make the template genuinely `build`+`test` green (blueprint at canonical path).
 - [x] **Off-chain:** MeshJS + Tx3; both generate and build.
 - [x] **Infrastructure:** filled via `cardano-up` — **Kupo, Ogmios, Dolos, Tx Submit API, Cardano Node, Cardano Node API, and Dingo** ship as selectable providers that aggregate into a single `infra/` component (one cardano-up context per project). Adding further providers is pure data (a registry TOML, no template). Uses `cardano-up`'s released `--context` flag (blinklabs-io#294). Yaci DevKit remains in the **devnet** role (it is a dev/test kit, never deployed).
-- [x] **Devnet:** Yaci DevKit (local devnet — its `dev` starts a Blockfrost-compatible devnet and writes the standard `.env` connection vars, so off-chain connects to it automatically; `test` runs an integration smoke test).
+- [x] **Devnet:** Yaci DevKit and Dingo (local devnets — its `dev` starts a Blockfrost-compatible devnet and writes the standard `.env` connection vars, so off-chain connects to it automatically; `test` runs an integration smoke test).
 - [x] **Formal-methods:** experimental; visible in the registry/UI as "experimental"; Blaster is a WIP upstream tool *and* its integration isn't build-green yet (made real at DX.05). Registry `experimental` flag (per-tool, §3.2.1 — covers unstable-upstream and/or not-build-green) surfaced across `list`/`--help`, interactive, and one-shot, and **gated** behind `--allow-experimental` / an interactive confirm so it can't be scaffolded unknowingly; `list`/component JSON carry it for agents.
 
 **Feature surface:**

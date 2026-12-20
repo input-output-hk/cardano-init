@@ -158,7 +158,7 @@ consumes = ["blockfrost", "kupo", "ogmios"]   # e.g. Evolution (Blockfrost + Kup
 
 # A devnet or infra tool: which seam(s) it exposes to off-chain consumers.
 [compat]
-serves = ["blockfrost"]            # e.g. Yaci (devnet) or Dingo (infra); Dolos serves ["u5c"]
+serves = ["blockfrost"]            # e.g. Yaci (devnet) or Dingo (devnet and infra); Dolos serves ["u5c"]
 
 # A tool that bundles its OWN devnet and needs no devnet role at all.
 [compat]
@@ -311,13 +311,16 @@ If your off-chain tool talks a specific wire protocol (Blockfrost, TRP, UTxORPC)
 
 **Fullstack tools** (a `[fullstack]` template, rendered into `protocol/`) must satisfy the on-chain contract from the fused component: `build` **writes `../blueprint/plutus.json`**, and the component reads/writes `../.env` like an off-chain consumer. Internally it may link its on-chain and off-chain halves directly (shared types, no blueprint round-trip); the blueprint file is written for the *other* roles (devnet/formal/infra), which still consume it. The three mandatory Justfile targets (`build`/`test`/`clean`) apply, and `dev` is optional as usual.
 
-**Tools that provision a local chain endpoint** must write the connection details to `../.env` during `dev`. This applies to **infrastructure** services and, equally, to a **local devnet in the devnet role** (e.g. Yaci DevKit) — the seam is the `.env` keys, not the role. Use the standard variable names:
+**Tools that provision a local chain endpoint** must write the connection details to `../.env` during `dev`. This applies to **infrastructure** services and, equally, to a **local devnet in the devnet role** (e.g. Yaci DevKit or Dingo) — the seam is the `.env` keys, not the role. Use the standard variable names:
 
 | Variable | Meaning |
 |---|---|
 | `INDEXER_URL` | Base URL of the chain indexer |
 | `INDEXER_PORT` | Port of the indexer |
 | `NODE_SOCKET_PATH` | Path to the local node socket |
+| `DEVNET_FUND_SCRIPT` | A devnet's funding script: off-chain tests run `node <script> <address> <lovelace>` to fund a throwaway wallet, and it returns once the payment is indexed |
+
+An off-chain template's integration test funds its wallet through `DEVNET_FUND_SCRIPT` when it is set, and through Yaci DevKit's top-up API (`YACI_ADMIN_URL`) otherwise.
 | `CARDANO_NETWORK` | Target network (`preview`, `preprod`, or `mainnet`) |
 
 ```justfile
@@ -512,7 +515,7 @@ cargo test
 
 For a thorough validation, also scaffold a project with your tool combined with tools from other roles and confirm the top-level `just build` and `just test` targets wire up correctly.
 
-**CI checks**: add a row for your tool to `.github/smoke-matrix.json`; CI fails if a registry tool has no row. Infrastructure tools are the exception: they are tested in their own repos, so add yours to `NO_CHECK` in `.github/scripts/select_checks.py` instead. If your tool can run against a chain, also add a `devnet` row, which runs `just test` on a live Yaci devnet with `CARDANO_INIT_REQUIRE_DEVNET=1`. The row's `tools` list names the registry tools whose changes trigger it. A slow row can leave out a tool it only uses in passing, as the Haskell devnet rows do with MeshJS:
+**CI checks**: add a row for your tool to `.github/smoke-matrix.json`; CI fails if a registry tool has no row. Infrastructure tools are the exception: they are tested in their own repos, so add yours to `NO_CHECK` in `.github/scripts/select_checks.py` instead. If your tool can run against a chain, also add a `devnet` row, which runs `just test` on a live devnet with `CARDANO_INIT_REQUIRE_DEVNET=1`: Yaci DevKit, or the devnet the row names in `"devnet"` (`"dingo"`). The row's `tools` list names the registry tools whose changes trigger it. A slow row can leave out a tool it only uses in passing, as the Haskell devnet rows do with MeshJS:
 
 ```json
 { "variant": "mytool", "toolchain": "node", "flags": "--off-chain mytool", "tools": ["mytool"] }

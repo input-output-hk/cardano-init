@@ -1,14 +1,20 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet, YaciProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { resolveNetwork } from "./node.js";
+import {
+  type ChainProvider,
+  createProvider,
+  fundOnDevnet,
+  type ProviderConfig,
+  resolveNetwork,
+} from "./node.js";
 
 // End-to-end integration test: a full mint→lock→redeem round-trip against a
-// real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
+// real local devnet (Yaci DevKit or Dingo). It is gated so it runs ONLY when a devnet is
 // available and the on-chain blueprint has been built:
 //
 //   • INDEXER_URL — written to ../.env by `just -f test/Justfile dev`, or
@@ -25,6 +31,10 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
+// A devnet that publishes a funding script is not Yaci DevKit.
+const providerConfig: ProviderConfig = (process.env.DEVNET_FUND_SCRIPT ?? "").trim()
+  ? { kind: "devnet", url: indexerUrl.replace(/\/+$/, "") }
+  : { kind: "yaci", url: indexerUrl, adminUrl };
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 // When set (by the end-to-end CI smoke test), a skip is a failure — but only
@@ -36,7 +46,7 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
-  describe("GiftCard round-trip on a Yaci devnet", () => {
+  describe("GiftCard round-trip on a local devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
       throw new Error(
         "Devnet is live but no bundled blueprint — build the on-chain component first.",
@@ -68,7 +78,7 @@ async function poll<T>(
  * indexer returns 404 for a not-yet-included tx, so tolerate errors and retry.
  */
 async function confirmed(
-  provider: YaciProvider,
+  provider: ChainProvider,
   txHash: string,
   tries = 60,
   ms = 1000,
@@ -85,9 +95,9 @@ async function confirmed(
   throw new Error(`tx ${txHash} was not confirmed on the devnet in time`);
 }
 
-(canRun ? describe : describe.skip)("GiftCard round-trip on a Yaci devnet", () => {
+(canRun ? describe : describe.skip)("GiftCard round-trip on a local devnet", () => {
   it("mints + locks a gift card, then redeems it", async () => {
-    const provider = new YaciProvider(indexerUrl, adminUrl);
+    const provider = createProvider(providerConfig);
 
     // A fresh throwaway wallet — no seed phrase needed, the devnet faucet funds
     // it. (brew() returns the mnemonic words; tolerate string or string[].)
@@ -103,10 +113,9 @@ async function confirmed(
     const address = await wallet.getChangeAddress();
 
     // Fund from the faucet: a small UTxO usable as collateral + a large one to
-    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. Wait until both
-    // UTxOs are indexed before building a transaction.
-    await provider.addressTopup(address, "10"); // 10 ADA (collateral)
-    await provider.addressTopup(address, "10000"); // 10,000 ADA (funds)
+    // spend. Wait until both UTxOs are indexed before building a transaction.
+    expect(await fundOnDevnet(provider, address, 10_000_000n)).toBe(true); // collateral
+    expect(await fundOnDevnet(provider, address, 1_000_000_000n)).toBe(true); // funds
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 2,
@@ -116,7 +125,7 @@ async function confirmed(
       {
         network: "preview",
         networkId: 0,
-        provider: { kind: "yaci", url: indexerUrl, adminUrl },
+        provider: providerConfig,
         mnemonic: words,
       },
       provider,

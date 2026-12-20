@@ -206,14 +206,17 @@ pub struct CompatConfig {
 }
 
 /// Per-role configuration for a tool.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct RoleConfig {
     /// Path under `templates/` for this tool-role combination.
     pub template: String,
     /// Template used instead of `template` under `--contracts-library`. The
     /// tool declaring it is the one the flag forces for this role.
-    #[serde(default)]
     pub contracts_library: Option<String>,
+    /// The deps this role needs, when they differ from the tool's own
+    /// `system_deps` (e.g. a tool that is Docker infrastructure in one role and
+    /// a Node-launched devnet in another).
+    pub system_deps: Option<Vec<SystemDep>>,
 }
 
 /// Maps a `cardano-up context env` output var (`from`, e.g. `KUPO_URL`) to the
@@ -282,6 +285,27 @@ pub struct ToolDef {
     /// component. `Some` implies the tool fills both roles (validated at load).
     pub fullstack: Option<RoleConfig>,
     pub compat: CompatConfig,
+}
+
+impl ToolDef {
+    /// The deps the tool needs in `role`: the role's own list if it declares
+    /// one, otherwise the tool's `system_deps`.
+    pub fn role_deps(&self, role: Role) -> &[SystemDep] {
+        self.roles
+            .get(&role)
+            .and_then(|cfg| cfg.system_deps.as_deref())
+            .unwrap_or(&self.system_deps)
+    }
+
+    /// Every dep the tool declares, in any role.
+    pub fn all_system_deps(&self) -> impl Iterator<Item = &SystemDep> {
+        self.system_deps.iter().chain(
+            self.roles
+                .values()
+                .filter_map(|cfg| cfg.system_deps.as_deref())
+                .flatten(),
+        )
+    }
 }
 
 /// One tool assigned to one role.

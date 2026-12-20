@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { promisify } from "node:util";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -27,15 +29,17 @@ const demeterUrl = (network: Network, apiKey: string) =>
 // shared ../.env, which is the cardano-init interface contract's connection
 // seam — this code never names the tool that wrote it:
 //
-//   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no API key is
-//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
+//   • INDEXER_URL set → a local devnet is up. Its Blockfrost-compatible API
+//     needs no API key. Yaci DevKit also publishes YACI_ADMIN_URL, its faucet,
+//     so it gets a YaciProvider; any other devnet a BlockfrostProvider, and it
+//     funds wallets through the script it publishes as DEVNET_FUND_SCRIPT.
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
 export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
+  | { kind: "devnet"; url: string }
   | { kind: "blockfrost"; url: string };
 
 export type GiftCardEnv = {
@@ -79,7 +83,9 @@ export function loadEnv(
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
-    provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
+    provider = adminUrl
+      ? { kind: "yaci", url: indexerUrl, adminUrl }
+      : { kind: "devnet", url: indexerUrl.replace(/\/+$/, "") };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
     if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
@@ -127,7 +133,7 @@ export async function resolveNetwork(
   env: GiftCardEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
-  if (env.provider.kind !== "yaci") return env.network;
+  if (env.provider.kind === "blockfrost") return env.network;
 
   let slotLengthMs = 1000;
   let epochLength = 432000;
@@ -138,7 +144,7 @@ export async function resolveNetwork(
     if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
     if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
   } catch {
-    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
+    // No genesis endpoint: keep the devnet default of 1 s slots.
   }
   const block = await provider.get("blocks/latest");
   const slot = Number(block?.slot);
@@ -156,7 +162,7 @@ export async function resolveNetwork(
 }
 
 /**
- * Wire up a provider (Yaci devnet or Demeter, per the environment), a
+ * Wire up a provider (a local devnet or Demeter, per the environment), a
  * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
  * blueprint bundled at build time. The wallet is initialized and ready to use.
  * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
@@ -192,20 +198,26 @@ export async function createGiftCardContractFromEnv(options: {
   return { contract, wallet, provider };
 }
 /**
- * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
- * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
- * devnet's `just dev`.
+ * On a local devnet, fund an address from its faucet so a fresh wallet has
+ * something to spend: through the devnet's DEVNET_FUND_SCRIPT when it
+ * publishes one, else Yaci DevKit's top-up API. Returns false, doing nothing,
+ * off a devnet (on Demeter, use a pre-funded wallet).
  *
- * `ada` is the amount in **ADA** (Yaci's topup unit), not lovelace.
+ * Both routes return once the payment is on chain.
  */
-export async function topupOnDevnet(
+export async function fundOnDevnet(
   provider: ChainProvider,
   address: string,
-  ada: string,
+  lovelace: bigint,
 ): Promise<boolean> {
+  const script = (process.env.DEVNET_FUND_SCRIPT ?? "").trim();
+  if (script) {
+    await promisify(execFile)(process.execPath, [script, address, lovelace.toString()]);
+    return true;
+  }
   if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
+    // Yaci's top-up takes whole ADA.
+    await provider.addressTopup(address, (lovelace / 1_000_000n).toString());
     return true;
   }
   return false;

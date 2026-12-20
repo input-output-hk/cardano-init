@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 
 	apollo "github.com/Salvionied/apollo/v2"
 	"github.com/Salvionied/apollo/v2/backend"
@@ -263,6 +264,9 @@ func (c *Contract) UtxoAt(ctx context.Context, redeemAddress string) (common.Utx
 		return common.Utxo{}, fmt.Errorf("redeem address: %w", err)
 	}
 	utxos, err := backend.UtxosContext(ctx, c.cc, addr)
+	if IsAddressNotFound(err) {
+		return common.Utxo{}, ErrNoGiftCard
+	}
 	if err != nil {
 		return common.Utxo{}, fmt.Errorf("query %s: %w", redeemAddress, err)
 	}
@@ -272,6 +276,12 @@ func (c *Contract) UtxoAt(ctx context.Context, redeemAddress string) (common.Utx
 		}
 	}
 	return common.Utxo{}, ErrNoGiftCard
+}
+
+// IsAddressNotFound reports a Blockfrost-compatible API's 404 for an address
+// that holds no UTxOs and never has. Apollo returns it as an untyped error.
+func IsAddressNotFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "blockfrost API error 404")
 }
 
 // isGiftCard reports whether an output at addr, with datum d and assets, is a

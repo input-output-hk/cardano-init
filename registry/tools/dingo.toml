@@ -3,11 +3,14 @@ id = "dingo"
 name = "Dingo"
 description = """\
 An all-in-one Cardano node with a built-in Blockfrost API. From Blink Labs, it \
-syncs the chain and serves a Blockfrost-compatible HTTP API alongside its own \
-node socket, in a single process. Run as infrastructure via \
-cardano-up (it does not run a separate cardano-node). Its Blockfrost-compatible \
-API is published to the project .env as INDEXER_URL and its socket as \
-NODE_SOCKET_PATH, so off-chain components connect to it automatically."""
+serves a Blockfrost-compatible HTTP API alongside its own node socket, in a \
+single process. As infrastructure it syncs a public network via cardano-up \
+(it does not run a separate cardano-node). As a devnet it runs `dingo devnet`, \
+a single-node private chain with a funded faucet, from npm: `just test` runs \
+the integration tests against a throwaway chain, and `just dev` starts a \
+persistent one. Either way its Blockfrost-compatible API is published to the \
+project .env as INDEXER_URL, so off-chain components connect to it \
+automatically."""
 website = "https://github.com/blinklabs-io/dingo"
 community = [
   { name = "Discord (Blink Labs)", url = "https://discord.gg/5fPRZnX4qW" },
@@ -17,9 +20,16 @@ era = "conway"
 # The infra Justfile targets a context with `--context`, first released in cardano-up 0.15.0.
 system_deps = ["docker", { cardano-up = "0.15" }]
 nix_packages = []
+detect = [{ file = "scripts/fund.mjs", contains = "Dingo" }]
 
 [roles.infrastructure]
 template = "_infra/cardano-up"
+
+# The devnet runs `npx @blinklabs/dingo devnet`, whose launcher needs Node 22.
+# It needs neither Docker nor cardano-up.
+[roles.devnet]
+template = "dingo/devnet"
+system_deps = [{ node = ">=22" }]
 
 [infra]
 cardano_up_package = "dingo"
@@ -28,6 +38,7 @@ env = [
     { from = "DINGO_SOCKET_PATH", to = "NODE_SOCKET_PATH" },
 ]
 
-# Dingo serves a Blockfrost-compatible HTTP API (published as INDEXER_URL).
+# Dingo serves a Blockfrost-compatible HTTP API (published as INDEXER_URL),
+# including the script evaluation endpoints off-chain builders need.
 [compat]
 serves = ["blockfrost"]
