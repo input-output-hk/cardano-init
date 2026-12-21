@@ -902,16 +902,23 @@ object AppCtx {
                 val request = HttpRequest
                     .newBuilder(URI.create(s"${adminUrl.stripSuffix("/")}/local-cluster/api/addresses/topup"))
                     .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
                     .POST(HttpRequest.BodyPublishers.ofString(s"""{"address":"$address","adaAmount":$ada}"""))
                     .build()
-                // Yaci DevKit answers HTTP 500 when a top-up fails, which it does intermittently.
+                // Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+                // answers at all, both intermittently: bound and retry each attempt.
                 def attempt(n: Int): Boolean =
-                    val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
-                    if response.statusCode() == 200 then true
-                    else if n == 5 then sys.error(s"faucet topup failed: ${response.body()}")
-                    else
-                        Thread.sleep(2000)
-                        attempt(n + 1)
+                    val failure =
+                        try
+                            val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
+                            if response.statusCode() == 200 then None else Some(response.body())
+                        catch case e: java.io.IOException => Some(e.toString)
+                    failure match
+                        case None => true
+                        case Some(reason) if n == 5 => sys.error(s"faucet topup failed: $reason")
+                        case Some(_) =>
+                            Thread.sleep(2000)
+                            attempt(n + 1)
                 attempt(1)
             case (None, Some(script)) =>
                 val output = StringBuilder()

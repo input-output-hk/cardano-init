@@ -1195,15 +1195,23 @@ export async function fundOnDevnet(
     return true;
   }
   if (provider instanceof YaciProvider) {
-    // Yaci DevKit answers HTTP 500 when a top-up fails, which it does
-    // intermittently while the faucet's previous payment is settling.
+    // Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+    // answers at all, both intermittently: bound and retry each attempt.
     for (let attempt = 1; ; attempt++) {
+      let timer: NodeJS.Timeout | undefined;
       try {
-        // Yaci's top-up takes whole ADA.
-        await provider.addressTopup(address, (lovelace / 1_000_000n).toString());
+        await Promise.race([
+          // Yaci's top-up takes whole ADA.
+          provider.addressTopup(address, (lovelace / 1_000_000n).toString()),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Yaci top-up timed out")), 20_000);
+          }),
+        ]);
         return true;
       } catch (err) {
         if (attempt === 5) throw err;
+      } finally {
+        clearTimeout(timer);
       }
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }

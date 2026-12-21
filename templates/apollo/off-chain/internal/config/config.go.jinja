@@ -271,8 +271,8 @@ func (c *Client) FundFromFaucet(ctx context.Context) (bool, error) {
 // publishes one, else through its DEVNET_FUND_SCRIPT.
 func (c *Client) fund(ctx context.Context, addr string, lovelace int64) error {
 	if c.faucet != "" {
-		// Yaci DevKit answers HTTP 500 when a top-up fails, which it does
-		// intermittently while the faucet's previous payment is settling.
+		// Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+		// answers at all, both intermittently: bound and retry each attempt.
 		var err error
 		for attempt := 1; attempt <= 5; attempt++ {
 			// Yaci's top-up takes whole ADA.
@@ -302,7 +302,7 @@ func topup(ctx context.Context, adminURL, addr string, ada int64) error {
 		return err
 	}
 	url := strings.TrimRight(adminURL, "/") + "/local-cluster/api/addresses/topup"
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

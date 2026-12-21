@@ -156,18 +156,21 @@ def fund_on_devnet(env: GiftCardEnv, address: Address, lovelace: int) -> bool:
     Returns False, doing nothing, off a devnet.
     """
     if env.yaci_admin_url:
-        # Yaci DevKit answers HTTP 500 when a top-up fails, which it does
-        # intermittently while the faucet's previous payment is settling.
+        # Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+        # answers at all, both intermittently: bound and retry each attempt.
         for attempt in range(1, 6):
-            response = requests.post(
-                f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
-                # Yaci's top-up takes whole ADA.
-                json={"address": str(address), "adaAmount": lovelace // 1_000_000},
-                timeout=30,
-            )
-            if response.ok or attempt == 5:
+            try:
+                response = requests.post(
+                    f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
+                    # Yaci's top-up takes whole ADA.
+                    json={"address": str(address), "adaAmount": lovelace // 1_000_000},
+                    timeout=20,
+                )
                 response.raise_for_status()
                 return True
+            except requests.RequestException:
+                if attempt == 5:
+                    raise
             time.sleep(2)
     if env.fund_script:
         subprocess.run(["node", env.fund_script, str(address), str(lovelace)], check=True)
