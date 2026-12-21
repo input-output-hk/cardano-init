@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
@@ -155,14 +156,19 @@ def fund_on_devnet(env: GiftCardEnv, address: Address, lovelace: int) -> bool:
     Returns False, doing nothing, off a devnet.
     """
     if env.yaci_admin_url:
-        response = requests.post(
-            f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
-            # Yaci's top-up takes whole ADA.
-            json={"address": str(address), "adaAmount": lovelace // 1_000_000},
-            timeout=30,
-        )
-        response.raise_for_status()
-        return True
+        # Yaci DevKit answers HTTP 500 when a top-up fails, which it does
+        # intermittently while the faucet's previous payment is settling.
+        for attempt in range(1, 6):
+            response = requests.post(
+                f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
+                # Yaci's top-up takes whole ADA.
+                json={"address": str(address), "adaAmount": lovelace // 1_000_000},
+                timeout=30,
+            )
+            if response.ok or attempt == 5:
+                response.raise_for_status()
+                return True
+            time.sleep(2)
     if env.fund_script:
         subprocess.run(["node", env.fund_script, str(address), str(lovelace)], check=True)
         return True

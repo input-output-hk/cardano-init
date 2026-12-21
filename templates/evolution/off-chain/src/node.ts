@@ -395,14 +395,19 @@ export async function fundOnDevnet(
   }
   if (provider.kind !== "yaci" || !provider.adminUrl) return false;
   const base = provider.adminUrl.replace(/\/$/, "");
-  const res = await fetch(`${base}/local-cluster/api/addresses/topup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // Yaci's top-up takes whole ADA.
-    body: JSON.stringify({ address, adaAmount: Number(lovelace / 1_000_000n) }),
-  });
-  if (!res.ok) {
-    throw new Error(`Devnet faucet topup failed: HTTP ${res.status}`);
+  // Yaci DevKit answers HTTP 500 when a top-up fails, which it does
+  // intermittently while the faucet's previous payment is settling.
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`${base}/local-cluster/api/addresses/topup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Yaci's top-up takes whole ADA.
+      body: JSON.stringify({ address, adaAmount: Number(lovelace / 1_000_000n) }),
+    });
+    if (res.ok) return true;
+    if (attempt === 5) {
+      throw new Error(`Devnet faucet topup failed: HTTP ${res.status}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
   }
-  return true;
 }

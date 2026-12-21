@@ -925,9 +925,18 @@ export async function fundOnDevnet(
     return true;
   }
   if (provider instanceof YaciProvider) {
-    // Yaci's top-up takes whole ADA.
-    await provider.addressTopup(address, (lovelace / 1_000_000n).toString());
-    return true;
+    // Yaci DevKit answers HTTP 500 when a top-up fails, which it does
+    // intermittently while the faucet's previous payment is settling.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // Yaci's top-up takes whole ADA.
+        await provider.addressTopup(address, (lovelace / 1_000_000n).toString());
+        return true;
+      } catch (err) {
+        if (attempt === 5) throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
   }
   return false;
 }
