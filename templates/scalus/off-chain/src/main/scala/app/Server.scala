@@ -150,17 +150,33 @@ object AppCtx {
         new AppCtx(provider.cardanoInfo, provider, account, account.signerForUtxos, tokenName)
     }
 
-    /** Pays `lovelace` from a local devnet's faucet to the bech32 `address`, through the script a
-      * devnet other than Yaci DevKit publishes as `DEVNET_FUND_SCRIPT` (which returns once the
-      * payment is indexed). Yaci DevKit already funds the test wallet, so there it only returns
-      * true. Returns false, doing nothing, off a devnet.
+    /** Pays `lovelace` from a local devnet's faucet to the bech32 `address`: through Yaci DevKit's
+      * top-up API at `YACI_ADMIN_URL`, else the script another devnet publishes as
+      * `DEVNET_FUND_SCRIPT` (which returns once the payment is indexed). Returns false, doing
+      * nothing, off a devnet.
       */
     def fundOnDevnet(address: String, lovelace: Long): Boolean = {
         val env = DotEnv.load()
         def get(key: String): Option[String] = env.get(key).map(_.trim).filter(_.nonEmpty)
 
         (get("YACI_ADMIN_URL"), get("DEVNET_FUND_SCRIPT")) match
-            case (Some(_), _) => true
+            case (Some(adminUrl), _) =>
+                // Yaci's top-up takes whole ADA.
+                val ada = lovelace / 1_000_000L
+                val request = HttpRequest
+                    .newBuilder(URI.create(s"${adminUrl.stripSuffix("/")}/local-cluster/api/addresses/topup"))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(s"""{"address":"$address","adaAmount":$ada}"""))
+                    .build()
+                // Yaci DevKit answers HTTP 500 when a top-up fails, which it does intermittently.
+                def attempt(n: Int): Boolean =
+                    val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
+                    if response.statusCode() == 200 then true
+                    else if n == 5 then sys.error(s"faucet topup failed: ${response.body()}")
+                    else
+                        Thread.sleep(2000)
+                        attempt(n + 1)
+                attempt(1)
             case (None, Some(script)) =>
                 val output = StringBuilder()
                 val log = ProcessLogger(line => output.append(line).append('\n'))
