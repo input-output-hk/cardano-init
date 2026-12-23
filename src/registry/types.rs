@@ -202,6 +202,13 @@ pub struct UnknownSeamError(pub String);
 pub struct CompatConfig {
     pub consumes: Vec<Seam>,
     pub serves: Vec<Seam>,
+    /// Seams of which at least one must be served by the selection, on top of
+    /// the ordinary `consumes`/`serves` overlap. Models an off-chain tool whose
+    /// provider has to do more than read: Evolution SDK accepts a Kupo indexer,
+    /// but a Kupo-only selection cannot submit transactions, so it must also
+    /// have Blockfrost or Ogmios. Empty means the overlap check is the whole
+    /// rule.
+    pub requires_any_of: Vec<Seam>,
     pub self_contained_devnet: bool,
 }
 

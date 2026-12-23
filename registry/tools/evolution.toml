@@ -27,3 +27,7 @@ template = "evolution/off-chain"
 # provider such as Dolos.
 [compat]
 consumes = ["blockfrost", "kupo", "ogmios"]
+# Kupo only indexes: it satisfies the read seam but cannot evaluate or submit
+# transactions, so a Kupo-only selection cannot run the starter workflow. Keep
+# at least one serving provider for submission.
+requires_any_of = ["blockfrost", "ogmios"]

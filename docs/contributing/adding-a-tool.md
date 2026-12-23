@@ -147,6 +147,18 @@ The seams today:
 
 `ogmios` + `kupo` together form a **Kupmios** provider; an off-chain tool that uses Kupmios lists both, and a match on either counts as usable (so a partial selection is allowed, not force-completed).
 
+#### Capability floor (`requires_any_of`)
+
+A seam match only proves the two sides can *talk*. Some tools need more than talking: Evolution SDK accepts a Kupo provider, but Kupo only indexes — it cannot evaluate or submit transactions, so a Kupo-only selection scaffolds a starter that cannot run. When a tool needs a specific capability regardless of which read seam is satisfied, list the seams that provide it under `requires_any_of`:
+
+```toml
+[compat]
+consumes = ["blockfrost", "kupo", "ogmios"]
+requires_any_of = ["blockfrost", "ogmios"]
+```
+
+The selection is rejected unless at least one selected provider serves a seam from `requires_any_of`, and the remedy names providers that do (for Evolution, Ogmios or a Blockfrost-serving devnet). Leave the key out when the overlap check is the whole rule.
+
 A seam means "a **working** provider for the templates," not merely "an endpoint exists." Dolos, for instance, exposes a Blockfrost-compatible "minibf" API, but it omits tx evaluation (`/utils/txs/evaluate`), which off-chain Blockfrost providers need to budget script execution units — so Dolos declares `u5c` (its complete provider), not `blockfrost`. Declare a seam only when a tool can actually build the (script-based) reference example over it.
 
 Declare what your tool consumes or serves:

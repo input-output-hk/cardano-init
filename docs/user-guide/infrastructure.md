@@ -22,3 +22,4 @@ just -f infra/Justfile dev
 
 - **Dolos and Dingo are nodes themselves.** They need no separate `cardano-node`, and each provides its own `NODE_SOCKET_PATH`. Dingo also serves a Blockfrost-compatible API as `INDEXER_URL`.
 - **One chain index per project.** `.env` has one `INDEXER_URL`, so select either Kupo or Dingo.
+- **Some off-chain tools need a submitting provider.** Kupo indexes chain data but does not evaluate or submit transactions, so Evolution SDK needs Ogmios next to it (or a Blockfrost-compatible devnet such as Yaci). `cardano-init` rejects `--off-chain evolution --infra kupo` with `incompatible_tools` and points at the providers that work; run `--off-chain evolution --infra kupo --infra ogmios` for the supported local setup.
