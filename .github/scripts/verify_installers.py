@@ -449,6 +449,19 @@ def run_on_pty(command: str, env: dict[str, str], answers: tuple[tuple[str, str]
     return os.waitstatus_to_exitcode(status)
 
 
+import time
+from collections import deque
+
+def is_transient_failure(output: str) -> bool:
+    patterns = [
+        r"API rate limit exceeded",
+        r"Connection reset by peer",
+        r"HTTP/2 50\d",
+        r"50\d\s+(?:Bad Gateway|Service Unavailable|Gateway Timeout|Server Error)",
+        r"timeout",
+    ]
+    return any(re.search(p, output, re.IGNORECASE) for p in patterns)
+
 def run(method: Method, command: str) -> int:
     """Execute `command`, applying the method's unattended settings."""
     env = dict(os.environ)
@@ -458,7 +471,30 @@ def run(method: Method, command: str) -> int:
         print(f"  (unattended: {unattended.note})", flush=True)
         if unattended.answers:
             return run_on_pty(command, env, unattended.answers)
-    return subprocess.run(command, shell=True, env=env).returncode
+            
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        process = subprocess.Popen(
+            command, shell=True, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        tail = deque(maxlen=100)
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            tail.append(line)
+        
+        process.wait()
+        if process.returncode == 0:
+            return 0
+            
+        output = "".join(tail)
+        if is_transient_failure(output) and attempt < max_attempts:
+            print(f"  ! Transient failure detected. Retrying ({attempt}/{max_attempts})...", flush=True)
+            time.sleep(2 ** attempt)
+            continue
+            
+        return process.returncode
+    return 1
 
 
 def winget_lists(arg: str) -> bool:
