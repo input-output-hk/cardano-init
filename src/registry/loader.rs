@@ -759,4 +759,34 @@ mod tests {
             assert_eq!(dep.version, VersionReq::parse(pin));
         }
     }
+
+    /// The `--contracts-library` on-chain and off-chain packages must be
+    /// bumped together, and a mismatch still builds and passes the devnet
+    /// test, so compare the two template pins directly (#175).
+    #[test]
+    fn contracts_library_aiken_pin_matches_meshjs_pin() {
+        let aiken_toml =
+            include_str!("../../templates/aiken/on-chain-contracts-library/aiken.toml.jinja");
+        let aiken_pin = aiken_toml
+            .lines()
+            .skip_while(|line| !line.contains("\"input-output-hk/contracts-library-aiken\""))
+            .find_map(|line| line.trim().strip_prefix("version = "))
+            .expect("aiken.toml pins contracts-library-aiken")
+            .trim_matches('"');
+
+        let package_json =
+            include_str!("../../templates/meshjs/off-chain-contracts-library/package.json.jinja");
+        let meshjs_pin = package_json
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("\"@contracts-library/meshjs\": "))
+            .expect("package.json pins @contracts-library/meshjs")
+            .trim_end_matches(',')
+            .trim_matches('"');
+
+        assert_eq!(
+            aiken_pin.strip_prefix('v').unwrap_or(aiken_pin),
+            meshjs_pin,
+            "contracts-library-aiken {aiken_pin} and @contracts-library/meshjs {meshjs_pin} must be bumped together"
+        );
+    }
 }
