@@ -119,7 +119,9 @@ fn run_doctor(registry: &Registry, json: bool, links: bool) -> Result<bool, CliE
     let scan = probe::scan_project(&cwd, registry);
 
     let required = doctor::requirements(
-        scan.components.iter().map(|c| c.tool_id.as_str()),
+        scan.components
+            .iter()
+            .map(|c| (c.kind.role(), c.tool_id.as_str())),
         probe::is_contracts_library(&cwd),
         registry,
     );
@@ -306,7 +308,10 @@ fn resolve_selection_deps(
 ) -> Result<doctor::Report, CliError> {
     let catalog = DepCatalog::load()?;
     let required = doctor::requirements(
-        selection.assignments.iter().map(|a| a.tool_id.as_str()),
+        selection
+            .assignments
+            .iter()
+            .map(|a| (Some(a.role), a.tool_id.as_str())),
         selection.contracts_library,
         registry,
     );

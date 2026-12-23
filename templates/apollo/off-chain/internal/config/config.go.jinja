@@ -6,7 +6,9 @@
 // it; it only looks at which keys are set:
 //
 //   - YACI_ADMIN_URL, or INDEXER_URL without OGMIOS_URL: a Blockfrost-compatible
-//     indexer (a local Yaci DevKit devnet, or Dingo). No project id needed.
+//     indexer (a local devnet). No project id needed. Yaci DevKit funds
+//     wallets through YACI_ADMIN_URL, any other devnet through the script it
+//     publishes as DEVNET_FUND_SCRIPT.
 //   - OGMIOS_URL: Ogmios, with Kupo at INDEXER_URL for UTxO queries.
 //   - DOLOS_GRPC_URL: Dolos over UTxO RPC.
 //   - none of the above: Demeter's Blockfrost-compatible API, which needs
@@ -22,7 +24,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +65,9 @@ type Provider struct {
 	ProjectID string
 	// AdminURL is the Yaci DevKit admin API, used for the devnet faucet.
 	AdminURL string
+	// FundScript is the Node script a non-Yaci devnet publishes to fund a
+	// wallet, run as `node FundScript <address> <lovelace>`.
+	FundScript string
 }
 
 // Env is the resolved configuration.
@@ -154,7 +161,7 @@ func Resolve(get func(key string) string) (Env, error) {
 	var p Provider
 	switch {
 	case admin != "" || (indexer != "" && ogmiosURL == ""):
-		p = Provider{Kind: Indexer, URL: indexer, AdminURL: admin}
+		p = Provider{Kind: Indexer, URL: indexer, AdminURL: admin, FundScript: get("DEVNET_FUND_SCRIPT")}
 		if indexer == "" {
 			missing = append(missing, "INDEXER_URL (YACI_ADMIN_URL is set, but the devnet indexer is not)")
 		}
@@ -186,6 +193,7 @@ type Client struct {
 	Wallet   *apollo.BursaWallet
 	GiftCard *giftcard.Contract
 	faucet   string // Yaci DevKit admin URL; empty off a Yaci devnet
+	fundCmd  string // DEVNET_FUND_SCRIPT; empty off a non-Yaci devnet
 }
 
 // Connect builds the chain context, the signing wallet (account 0, address 0
@@ -203,7 +211,7 @@ func Connect(env Env) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{Chain: cc, Wallet: w, GiftCard: gc, faucet: env.Provider.AdminURL}, nil
+	return &Client{Chain: cc, Wallet: w, GiftCard: gc, faucet: env.Provider.AdminURL, fundCmd: env.Provider.FundScript}, nil
 }
 
 func chainContext(env Env) (backend.ChainContext, error) {
@@ -230,20 +238,20 @@ func chainContext(env Env) (backend.ChainContext, error) {
 	return nil, fmt.Errorf("unknown provider kind %q", p.Kind)
 }
 
-// FundFromFaucet funds the wallet from the Yaci DevKit faucet with two UTxOs,
-// a small one usable as collateral and a large one to spend, and waits until
-// both are indexed. It does nothing and returns false off a Yaci devnet.
+// FundFromFaucet funds the wallet from the local devnet's faucet with two
+// UTxOs, a small one usable as collateral and a large one to spend, and waits
+// until both are indexed. It does nothing and returns false off a devnet.
 func (c *Client) FundFromFaucet(ctx context.Context) (bool, error) {
-	if c.faucet == "" {
+	if c.faucet == "" && c.fundCmd == "" {
 		return false, nil
 	}
 	addr := c.Wallet.Address()
 	before, err := backend.UtxosContext(ctx, c.Chain, addr)
-	if err != nil {
+	if err != nil && !giftcard.IsAddressNotFound(err) {
 		return false, fmt.Errorf("query wallet UTxOs: %w", err)
 	}
-	for _, ada := range []int{10, 10_000} {
-		if err := topup(ctx, c.faucet, addr.String(), ada); err != nil {
+	for _, lovelace := range []int64{10_000_000, 1_000_000_000} {
+		if err := c.fund(ctx, addr.String(), lovelace); err != nil {
 			return false, err
 		}
 	}
@@ -259,13 +267,42 @@ func (c *Client) FundFromFaucet(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func topup(ctx context.Context, adminURL, addr string, ada int) error {
+// fund pays lovelace to addr through Yaci DevKit's top-up API when the devnet
+// publishes one, else through its DEVNET_FUND_SCRIPT.
+func (c *Client) fund(ctx context.Context, addr string, lovelace int64) error {
+	if c.faucet != "" {
+		// Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+		// answers at all, both intermittently: bound and retry each attempt.
+		var err error
+		for attempt := 1; attempt <= 5; attempt++ {
+			// Yaci's top-up takes whole ADA.
+			if err = topup(ctx, c.faucet, addr, lovelace/1_000_000); err == nil {
+				return nil
+			}
+			if attempt < 5 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(2 * time.Second):
+				}
+			}
+		}
+		return err
+	}
+	out, err := exec.CommandContext(ctx, "node", c.fundCmd, addr, strconv.FormatInt(lovelace, 10)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("devnet fund script: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+func topup(ctx context.Context, adminURL, addr string, ada int64) error {
 	body, err := json.Marshal(map[string]any{"address": addr, "adaAmount": ada})
 	if err != nil {
 		return err
 	}
 	url := strings.TrimRight(adminURL, "/") + "/local-cluster/api/addresses/topup"
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

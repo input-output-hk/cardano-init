@@ -1,8 +1,10 @@
-"""A full mint → lock → redeem round trip against a real local devnet (Yaci).
+"""A full mint → lock → redeem round trip against a real local devnet.
 
-Runs only with a devnet (INDEXER_URL, written to ../.env by the devnet's `just
-dev` or exported by its `just test`) and a built blueprint; otherwise it skips,
-so `just test` stays green with no devnet. Select it with `pytest -m integration`.
+Runs only with a devnet (INDEXER_URL, plus a faucet: YACI_ADMIN_URL from Yaci
+DevKit or DEVNET_FUND_SCRIPT from any other devnet, written to ../.env by the
+devnet's `just dev` or exported by its `just test`) and a built blueprint;
+otherwise it skips, so `just test` stays green with no devnet. Select it with
+`pytest -m integration`.
 """
 
 import os
@@ -23,7 +25,7 @@ from giftcard.env import (
     DEFAULT_ENV_FILES,
     GiftCardEnv,
     create_context,
-    topup_on_devnet,
+    fund_on_devnet,
     wallet_from_mnemonic,
 )
 
@@ -70,20 +72,28 @@ def test_blueprint_is_built_when_a_devnet_is_required(settings):
 @pytest.fixture(scope="module")
 def devnet(settings):
     indexer_url = _url(settings, "INDEXER_URL")
-    if not indexer_url or not has_blueprint():
-        pytest.skip("needs a devnet (INDEXER_URL) and a built blueprint")
+    if not indexer_url:
+        pytest.skip("needs a devnet (INDEXER_URL)")
+    # Under CARDANO_INIT_REQUIRE_DEVNET, a live devnet that cannot run the round
+    # trip is a real breakage, not a skip.
+    skip = pytest.fail if _url(settings, "CARDANO_INIT_REQUIRE_DEVNET") else pytest.skip
+    if not has_blueprint():
+        skip("Devnet is live but no blueprint: build the on-chain component first.")
     env = GiftCardEnv(
         network="preprod",
         mnemonic=MNEMONIC,
         indexer_url=indexer_url,
-        yaci_admin_url=_url(settings, "YACI_ADMIN_URL", "http://localhost:10000"),
+        yaci_admin_url=_url(settings, "YACI_ADMIN_URL"),
+        fund_script=(settings.get("DEVNET_FUND_SCRIPT") or "").strip(),
     )
+    if not env.yaci_admin_url and not env.fund_script:
+        skip("the devnet publishes no faucet (YACI_ADMIN_URL or DEVNET_FUND_SCRIPT) to fund the wallet")
     context = create_context(env)
     wallet = wallet_from_mnemonic(MNEMONIC, env.cardano_network)
     before = len(context.utxos(wallet.address))
     # A small UTxO usable as collateral and a large one to spend.
-    topup_on_devnet(env, wallet.address, 10)
-    topup_on_devnet(env, wallet.address, 10_000)
+    fund_on_devnet(env, wallet.address, 10_000_000)
+    fund_on_devnet(env, wallet.address, 1_000_000_000)
     assert wait_for(lambda: len(context.utxos(wallet.address)) >= before + 2)
     return GiftCardContract(context), wallet
 
@@ -128,4 +138,8 @@ def test_spending_without_burning_is_rejected(devnet):
         spend_without_burning()
     # Not just any failure: the redeem script itself must have refused the spend.
     assert is_evaluation_failure(rejected.value), rejected.value
-    assert "spend" in str(rejected.value) and "3012" in str(rejected.value), rejected.value
+    # Yaci Store reports the validator failure as Ogmios v6 error 3012;
+    # Blockfrost-compatible APIs as an Ogmios v5 validatorFailed.
+    reason = str(rejected.value)
+    assert "spend" in reason, rejected.value
+    assert "3012" in reason or "validatorFailed" in reason, rejected.value

@@ -1,4 +1,5 @@
-# Proves generated projects work end to end on a Yaci devnet.
+# Proves generated projects work end to end on a local devnet (Yaci DevKit or
+# Dingo; a matrix row names its devnet, Yaci when it names none).
 # CARDANO_INIT_REQUIRE_DEVNET=1 turns the template's graceful skips into failures,
 # so a green run can't be vacuous. PRs run only the rows they affect.
 
@@ -42,7 +43,7 @@ jobs:
   devnet:
     needs: detect
     if: needs.detect.outputs.has_rows == 'true'
-    name: yaci devnet end-to-end (${{ matrix.variant }})
+    name: ${{ matrix.devnet || 'yaci' }} devnet end-to-end (${{ matrix.variant }})
     runs-on: ubuntu-latest
     # Haskell variants compile parts of the Plutus stack from source.
     timeout-minutes: ${{ matrix.toolchain == 'haskell' && 300 || 60 }}
@@ -62,12 +63,13 @@ jobs:
       - name: Install just
         uses: extractions/setup-just@v4
 
-      # The Pebble compiler (an npm dev dependency of the template) and
-      # @contracts-library/meshjs (--contracts-library) need Node 22+.
+      # The Pebble compiler (an npm dev dependency of the template),
+      # @contracts-library/meshjs (--contracts-library) and the Dingo devnet's
+      # npm launcher need Node 22+.
       - name: Install Node
         uses: actions/setup-node@v5
         with:
-          node-version: ${{ (matrix.toolchain == 'pebble' || contains(matrix.flags, '--contracts-library')) && 22 || 20 }}
+          node-version: ${{ (matrix.toolchain == 'pebble' || contains(matrix.flags, '--contracts-library') || matrix.devnet == 'dingo') && 22 || 20 }}
 
       # Keep in lockstep with templates/apollo/off-chain/go.mod.jinja.
       - name: Install Go
@@ -80,8 +82,9 @@ jobs:
         if: contains(matrix.tools, 'pycardano')
         uses: astral-sh/setup-uv@v10.3.3
 
-      # yaci-cli and yaci-store are JVM services.
+      # yaci-cli and yaci-store are JVM services, and Scalus builds with sbt.
       - name: Install JDK
+        if: matrix.devnet != 'dingo' || matrix.toolchain == 'scalus'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -100,6 +103,7 @@ jobs:
 
       - name: Install yaci-devkit
         id: yaci
+        if: matrix.devnet != 'dingo'
         run: |
           npm install -g @bloxbean/yaci-devkit
           npm list -g @bloxbean/yaci-devkit
@@ -110,6 +114,7 @@ jobs:
       # PID files. A new DevKit release needs its matching component binaries;
       # restoring the old unversioned cache can break submit-api at startup.
       - name: Cache yaci-cli downloads
+        if: matrix.devnet != 'dingo'
         uses: actions/cache@v4
         with:
           path: |
@@ -125,7 +130,7 @@ jobs:
       # scaffold skips `git init` and Nix can't see the untracked flake.
       - name: Scaffold project in isolation
         working-directory: ${{ runner.temp }}
-        run: cargo run --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- --name devnet-smoke ${{ matrix.flags }} --devnet yaci
+        run: cargo run --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- --name devnet-smoke ${{ matrix.flags }} --devnet ${{ matrix.devnet || 'yaci' }}
 
       - name: Build & run the end-to-end devnet smoke
         working-directory: ${{ runner.temp }}/devnet-smoke
@@ -147,6 +152,7 @@ jobs:
           include-hidden-files: true
           path: |
             ${{ runner.temp }}/devnet-smoke/devnet/.yaci-devnet.log
+            ${{ runner.temp }}/devnet-smoke/devnet/.dingo-devnet.log
             ${{ runner.temp }}/devnet-smoke/off-chain/package-lock.json
           if-no-files-found: ignore
           retention-days: 14
@@ -171,14 +177,14 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const label = "devnet-smoke";
-            const title = "Devnet smoke failed: the Yaci devnet no longer works end to end";
+            const title = "Devnet smoke failed: a local devnet no longer works end to end";
             const today = new Date().toISOString().slice(0, 10);
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
             const body = [
               `The weekly devnet end-to-end smoke failed on ${today}.`,
               ``,
               `A scaffolded fullstack project's devnet↔off-chain seam stopped working —`,
-              `likely a breaking yaci-devkit release, a cardano-node download/boot`,
+              `likely a breaking yaci-devkit or Dingo release, a node download/boot`,
               `failure, or upstream drift in the off-chain provider. The run log shows`,
               `which stage failed (devnet boot, indexer liveness, or the round-trip).`,
               ``,

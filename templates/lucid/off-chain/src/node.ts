@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { promisify } from "node:util";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -38,12 +40,16 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //   • INDEXER_URL + YACI_ADMIN_URL → a local Yaci devnet. Yaci serves a
 //     Blockfrost-compatible API; its admin API supplies the devnet's slot
 //     config and a faucet that funds wallets.
+//   • INDEXER_URL + DEVNET_FUND_SCRIPT → any other local devnet (e.g. Dingo).
+//     Its Blockfrost-compatible `/genesis` supplies the slot config, and the
+//     script it publishes funds wallets.
 //   • INDEXER_URL + OGMIOS_URL → Kupo (INDEXER_URL) + Ogmios: a Kupmios provider.
 //   • INDEXER_URL alone → a local Blockfrost-compatible endpoint (e.g. Dingo).
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
 export type ProviderConfig =
   | { kind: "yaci"; baseUrl: string; adminUrl: string }
+  | { kind: "devnet"; baseUrl: string; fundScript: string }
   | { kind: "kupmios"; kupoUrl: string; ogmiosUrl: string }
   | { kind: "blockfrost"; baseUrl: string; projectId: string };
 
@@ -85,6 +91,7 @@ export function loadEnv(
   const indexerUrl = trimSlash((process.env.INDEXER_URL ?? "").trim());
   const adminUrl = trimSlash((process.env.YACI_ADMIN_URL ?? "").trim());
   const ogmiosUrl = trimSlash((process.env.OGMIOS_URL ?? "").trim());
+  const fundScript = (process.env.DEVNET_FUND_SCRIPT ?? "").trim();
 
   const missing: string[] = [];
   if (!(network in LUCID_NETWORKS))
@@ -94,6 +101,8 @@ export function loadEnv(
   let provider: ProviderConfig;
   if (indexerUrl && adminUrl) {
     provider = { kind: "yaci", baseUrl: indexerUrl, adminUrl };
+  } else if (indexerUrl && fundScript) {
+    provider = { kind: "devnet", baseUrl: indexerUrl, fundScript };
   } else if (indexerUrl && ogmiosUrl) {
     provider = { kind: "kupmios", kupoUrl: indexerUrl, ogmiosUrl };
   } else if (indexerUrl) {
@@ -136,13 +145,29 @@ export async function fetchYaciSlotConfig(adminUrl: string): Promise<SlotConfig>
 }
 
 /**
+ * Read a devnet's genesis from its Blockfrost-compatible `/genesis` and turn it
+ * into a Lucid `SlotConfig`. The devnet starts directly in a Shelley-based era,
+ * so slot 0 is at `system_start` with a constant slot length.
+ */
+export async function fetchDevnetSlotConfig(baseUrl: string): Promise<SlotConfig> {
+  const res = await fetch(`${trimSlash(baseUrl)}/genesis`);
+  if (!res.ok) throw new Error(`Fetching devnet genesis failed: HTTP ${res.status}`);
+  const genesis = (await res.json()) as { system_start: number; slot_length: number };
+  return {
+    zeroTime: genesis.system_start * 1000, // seconds → milliseconds
+    zeroSlot: 0,
+    slotLength: genesis.slot_length * 1000, // seconds → milliseconds
+  };
+}
+
+/**
  * Build a Lucid Evolution instance connected to the configured provider, with
  * no wallet selected. Pick one with `selectWallet.fromAddress(address, utxos)`
  * (read-only, e.g. a backend building for the user's wallet) or
  * `selectWallet.fromSeed(...)` (signing, see `createLucid`).
  *
- * The Yaci path runs on Lucid's "Custom" network with the devnet's live slot
- * config; every other path uses the named network from CARDANO_NETWORK.
+ * A devnet runs on Lucid's "Custom" network with its live slot config; every
+ * other path uses the named network from CARDANO_NETWORK.
  */
 export async function createProviderLucid(
   env: Pick<GiftCardEnv, "network" | "provider">,
@@ -154,6 +179,12 @@ export async function createProviderLucid(
       p = new Blockfrost(trimSlash(provider.baseUrl), "yaci-devnet");
       return Lucid(p, "Custom", {
         slotConfig: await fetchYaciSlotConfig(provider.adminUrl),
+      });
+    case "devnet":
+      // A devnet's Blockfrost-compatible API needs no project id.
+      p = new Blockfrost(trimSlash(provider.baseUrl));
+      return Lucid(p, "Custom", {
+        slotConfig: await fetchDevnetSlotConfig(provider.baseUrl),
       });
     case "kupmios":
       p = new Kupmios(trimSlash(provider.kupoUrl), trimSlash(provider.ogmiosUrl));
@@ -197,23 +228,45 @@ export async function walletAddress(lucid: LucidEvolution): Promise<string> {
 }
 
 /**
- * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on any other provider (use a pre-funded
- * wallet there). `ada` is the amount in **ADA** (Yaci's topup unit).
+ * On a local devnet, fund an address from its faucet so a fresh wallet has
+ * something to spend: through the devnet's DEVNET_FUND_SCRIPT, or Yaci
+ * DevKit's top-up API. Returns false, doing nothing, on any other provider
+ * (use a pre-funded wallet there).
  */
-export async function topupOnDevnet(
+export async function fundOnDevnet(
   provider: ProviderConfig,
   address: string,
-  ada: number,
+  lovelace: bigint,
 ): Promise<boolean> {
-  if (provider.kind !== "yaci") return false;
-  const res = await fetch(`${trimSlash(provider.adminUrl)}/local-cluster/api/addresses/topup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address, adaAmount: ada }),
-  });
-  if (!res.ok) {
-    throw new Error(`Devnet faucet topup failed: HTTP ${res.status}`);
+  if (provider.kind === "devnet") {
+    await promisify(execFile)(process.execPath, [
+      provider.fundScript,
+      address,
+      lovelace.toString(),
+    ]);
+    return true;
   }
-  return true;
+  if (provider.kind !== "yaci") return false;
+  // Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+  // answers at all, both intermittently: bound and retry each attempt.
+  for (let attempt = 1; ; attempt++) {
+    let failure: string;
+    try {
+      const res = await fetch(`${trimSlash(provider.adminUrl)}/local-cluster/api/addresses/topup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // Yaci's top-up takes whole ADA.
+        body: JSON.stringify({ address, adaAmount: Number(lovelace / 1_000_000n) }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.ok) return true;
+      failure = `HTTP ${res.status}`;
+    } catch (err) {
+      failure = String(err);
+    }
+    if (attempt === 5) {
+      throw new Error(`Devnet faucet topup failed: ${failure}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }

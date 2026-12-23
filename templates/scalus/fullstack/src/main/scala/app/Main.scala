@@ -2,10 +2,13 @@ package app
 
 import scalus.cardano.blueprint.Blueprint
 import scalus.crypto.ed25519.given
+import scalus.utils.await
 import scalus.utils.Hex.toHex
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
+import scala.concurrent.ExecutionContext.Implicits.global
+import scala.concurrent.duration.*
 
 /** The gift-card token this example mints/burns. Change it and watch the policy ID change. */
 private val ExampleTokenName = "Gift Card"
@@ -64,6 +67,16 @@ private val ExampleTokenName = "Gift Card"
 @main def start(): Unit = {
     Logging.configure()
     val ctx = AppCtx.fromEnv(ExampleTokenName)
+    // Yaci DevKit pre-funds the test wallet; a devnet with a funding script starts it empty.
+    val env = DotEnv.load()
+    if env.get("YACI_ADMIN_URL").forall(_.trim.isEmpty) &&
+        env.get("DEVNET_FUND_SCRIPT").exists(_.trim.nonEmpty) &&
+        ctx.provider.findUtxos(ctx.address).await(30.seconds).toOption.forall(_.isEmpty)
+    then
+        val address = ctx.address.encode.get
+        AppCtx.fundOnDevnet(address, 10_000_000L)
+        AppCtx.fundOnDevnet(address, 1_000_000_000L)
+        println(s"Funded $address from the devnet faucet.")
     println("Starting the gift-card server on http://localhost:8088 (Swagger UI at /docs) ...")
     Server(ctx).start()
 }

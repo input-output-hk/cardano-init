@@ -1,19 +1,26 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet, YaciProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
+import {
+  createProvider,
+  fundOnDevnet,
+  type ProviderConfig,
+  resolveNetwork,
+  waitForTx,
+  waitUntil,
+} from "./node.js";
 import type { BuiltTx } from "@meshsdk/core";
 
 import { launchSettings, ProtocolSettings } from "./settings.js";
 
-// End-to-end integration test against a real local devnet (Yaci DevKit):
-// launch a Settings instance, lock a gift card, pause the protocol (redeeming
-// is then rejected), unpause it, and redeem. It is gated so it runs ONLY when a
-// devnet is available and the on-chain blueprint has been built:
+// End-to-end integration test against a real local devnet (Yaci DevKit or
+// Dingo): launch a Settings instance, lock a gift card, pause the protocol
+// (redeeming is then rejected), unpause it, and redeem. It is gated so it runs
+// ONLY when a devnet is available and the on-chain blueprint has been built:
 //
 //   • INDEXER_URL — written to ../.env by `just -f devnet/Justfile dev`, or
 //     exported by the devnet component's ephemeral `just test`.
@@ -29,6 +36,10 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
+// A devnet that publishes a funding script is not Yaci DevKit.
+const providerConfig: ProviderConfig = (process.env.DEVNET_FUND_SCRIPT ?? "").trim()
+  ? { kind: "devnet", url: indexerUrl.replace(/\/+$/, "") }
+  : { kind: "yaci", url: indexerUrl, adminUrl };
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 // When set (by the end-to-end CI smoke test), a skip is a failure — but only
@@ -37,7 +48,7 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
-  describe("GiftCard + Settings on a Yaci devnet", () => {
+  describe("GiftCard + Settings on a local devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
       throw new Error(
         "Devnet is live but no bundled blueprint — build the on-chain component first.",
@@ -71,9 +82,9 @@ async function poll<T>(
   throw new Error("timed out waiting for the devnet to reach the expected state");
 }
 
-(canRun ? describe : describe.skip)("GiftCard + Settings on a Yaci devnet", () => {
+(canRun ? describe : describe.skip)("GiftCard + Settings on a local devnet", () => {
   it("redeems only while the protocol is not paused", async () => {
-    const provider = new YaciProvider(indexerUrl, adminUrl);
+    const provider = createProvider(providerConfig);
 
     // A fresh throwaway wallet — no seed phrase needed, the devnet faucet funds
     // it. (brew() returns the mnemonic words; tolerate string or string[].)
@@ -89,10 +100,10 @@ async function poll<T>(
     const address = await wallet.getChangeAddress();
 
     // Fund from the faucet: a small UTxO usable as collateral + large ones to
-    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace.
-    await provider.addressTopup(address, "10"); // collateral
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    // spend.
+    expect(await fundOnDevnet(provider, address, 10_000_000n)).toBe(true); // collateral
+    expect(await fundOnDevnet(provider, address, 1_000_000_000n)).toBe(true);
+    expect(await fundOnDevnet(provider, address, 1_000_000_000n)).toBe(true);
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 3,
@@ -102,7 +113,7 @@ async function poll<T>(
       {
         network: "preview",
         networkId: 0,
-        provider: { kind: "yaci", url: indexerUrl, adminUrl },
+        provider: providerConfig,
         mnemonic: words,
       },
       provider,

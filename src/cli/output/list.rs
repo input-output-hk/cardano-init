@@ -101,7 +101,7 @@ fn print_role_rule(role: Role) {
 /// Support links for a tool's system dependencies, de-duplicated by URL.
 fn tool_support_links(tool: &ToolDef, catalog: &DepCatalog) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
-    for dep in &tool.system_deps {
+    for dep in tool.all_system_deps() {
         for link in catalog.get(&dep.id).map_or(&[][..], |r| &r.support) {
             if !links.iter().any(|l| l.url == link.url) {
                 links.push(link.clone());

@@ -25,6 +25,7 @@ const SEEDED_ENV_KEYS: &[&str] = &[
     contract::ENV_TX_SUBMIT_URL,
     contract::ENV_DOLOS_GRPC_URL,
     contract::ENV_CARDANO_NODE_API_URL,
+    contract::ENV_DEVNET_FUND_SCRIPT,
 ];
 
 // ---------------------------------------------------------------------------

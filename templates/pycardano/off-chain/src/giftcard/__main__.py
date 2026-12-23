@@ -13,7 +13,7 @@ from .contract import (
     is_collateral_shortage,
     load_validators,
 )
-from .env import ConfigError, create_context, load_env, topup_on_devnet, wallet_from_mnemonic
+from .env import ConfigError, create_context, fund_on_devnet, load_env, wallet_from_mnemonic
 
 T = TypeVar("T")
 
@@ -72,8 +72,8 @@ def create(token_name: str, lovelace: int) -> None:
     env, contract, wallet = _require_env()
 
     # A fresh devnet wallet needs funds and a separate UTxO usable as collateral.
-    if topup_on_devnet(env, wallet.address, 10):
-        topup_on_devnet(env, wallet.address, 10_000)
+    if fund_on_devnet(env, wallet.address, 10_000_000):
+        fund_on_devnet(env, wallet.address, 1_000_000_000)
         print(f"Funded {str(wallet.address)[:20]}… from the devnet faucet.")
         for _ in range(60):
             if len(contract.context.utxos(wallet.address)) >= 2:

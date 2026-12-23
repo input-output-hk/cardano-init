@@ -1,5 +1,5 @@
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
-import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+import { createGiftCardContractFromEnv, fundOnDevnet, loadEnv } from "./node.js";
 
 // Runnable entry point for `just dev` / `npm start` and the `create` / `redeem`
 // commands. It submits real transactions when the blueprint is bundled and the
@@ -59,10 +59,10 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const env = requireEnv();
   const { contract, wallet, provider } = await createGiftCardContractFromEnv({ env });
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
+  // On a local devnet, fund the wallet from the faucet so a fresh wallet has
+  // funds + collateral. No-op (and not needed) on Demeter.
   const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
+  const topped = await fundOnDevnet(provider, address, 1_000_000_000n); // 1,000 ADA
   if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
 
   const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });

@@ -19,7 +19,6 @@ NO_CHECK = {
     "blaster",
     "cardano-node",
     "cardano-node-api",
-    "dingo",
     "dolos",
     "kupo",
     "ogmios",

@@ -25,6 +25,11 @@ func TestResolveProvider(t *testing.T) {
 			want: Provider{Kind: Indexer, URL: "http://localhost:3000/api/v0"},
 		},
 		{
+			name: "local devnet with a fund script (Dingo)",
+			vars: map[string]string{"INDEXER_URL": "http://127.0.0.1:3000/api/v0/", "DEVNET_FUND_SCRIPT": "/devnet/fund.mjs"},
+			want: Provider{Kind: Indexer, URL: "http://127.0.0.1:3000/api/v0/", FundScript: "/devnet/fund.mjs"},
+		},
+		{
 			name: "ogmios with kupo",
 			vars: map[string]string{"OGMIOS_URL": "ws://localhost:1337", "INDEXER_URL": "http://localhost:1442"},
 			want: Provider{Kind: Kupmios, URL: "ws://localhost:1337", KupoURL: "http://localhost:1442"},

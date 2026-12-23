@@ -1,8 +1,8 @@
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
 import {
   createGiftCardContractFromEnv,
+  fundOnDevnet,
   loadEnv,
-  topupOnDevnet,
   walletAddress,
 } from "./node.js";
 
@@ -66,12 +66,12 @@ async function create(tokenName: string, lovelace: string): Promise<void> {
   const env = requireEnv();
   const { contract, client, provider } = await createGiftCardContractFromEnv({ env });
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + a separate collateral UTxO. Amounts are in ADA. No-op on Blockfrost.
+  // On a local devnet, fund the wallet from the faucet so a fresh wallet has
+  // funds + a separate collateral UTxO. No-op on Demeter.
   const address = await walletAddress(client);
-  const topped = await topupOnDevnet(provider, address, 10); // collateral
+  const topped = await fundOnDevnet(provider, address, 10_000_000n); // collateral
   if (topped) {
-    await topupOnDevnet(provider, address, 10_000); // funds
+    await fundOnDevnet(provider, address, 1_000_000_000n); // funds
     console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
     // Wait until the faucet UTxOs are indexed before building.
     for (let i = 0; i < 60; i++) {

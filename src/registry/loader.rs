@@ -81,9 +81,9 @@ pub enum RegistryError {
 struct ToolFileToml {
     tool: ToolMetaToml,
     #[serde(default)]
-    roles: HashMap<String, RoleConfig>,
+    roles: HashMap<String, RoleConfigToml>,
     infra: Option<InfraConfig>,
-    fullstack: Option<RoleConfig>,
+    fullstack: Option<RoleConfigToml>,
     #[serde(default)]
     compat: CompatToml,
 }
@@ -119,6 +119,16 @@ struct CompatToml {
     serves: Vec<String>,
     #[serde(default)]
     self_contained_devnet: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleConfigToml {
+    template: String,
+    #[serde(default)]
+    contracts_library: Option<String>,
+    #[serde(default)]
+    system_deps: Option<Vec<DepToml>>,
 }
 
 /// A `system_deps` entry: a bare dep id, or a single `{ dep = "version" }`.
@@ -208,10 +218,11 @@ fn to_tool_def(file_name: &str, raw: ToolFileToml) -> Result<ToolDef, RegistryEr
         era,
         source,
     })?;
-    let system_deps = system_deps
-        .into_iter()
-        .map(|dep| parse_system_dep(file_name, dep))
-        .collect::<Result<_, _>>()?;
+    let system_deps = parse_system_deps(file_name, system_deps)?;
+    let fullstack = raw
+        .fullstack
+        .map(|cfg| parse_role_config(file_name, cfg))
+        .transpose()?;
 
     Ok(ToolDef {
         id,
@@ -228,7 +239,7 @@ fn to_tool_def(file_name: &str, raw: ToolFileToml) -> Result<ToolDef, RegistryEr
         roles,
         infra: raw.infra,
         experimental,
-        fullstack: raw.fullstack,
+        fullstack,
         compat,
     })
 }
@@ -256,13 +267,30 @@ fn parse_system_dep(file_name: &str, raw: DepToml) -> Result<SystemDep, Registry
     }
 }
 
+fn parse_system_deps(file_name: &str, raw: Vec<DepToml>) -> Result<Vec<SystemDep>, RegistryError> {
+    raw.into_iter()
+        .map(|dep| parse_system_dep(file_name, dep))
+        .collect()
+}
+
+fn parse_role_config(file_name: &str, raw: RoleConfigToml) -> Result<RoleConfig, RegistryError> {
+    Ok(RoleConfig {
+        template: raw.template,
+        contracts_library: raw.contracts_library,
+        system_deps: raw
+            .system_deps
+            .map(|deps| parse_system_deps(file_name, deps))
+            .transpose()?,
+    })
+}
+
 fn parse_roles(
     file_name: &str,
-    raw: HashMap<String, RoleConfig>,
+    raw: HashMap<String, RoleConfigToml>,
 ) -> Result<HashMap<Role, RoleConfig>, RegistryError> {
     raw.into_iter()
         .map(|(role, cfg)| match Role::from_kebab(&role) {
-            Ok(parsed) => Ok((parsed, cfg)),
+            Ok(parsed) => Ok((parsed, parse_role_config(file_name, cfg)?)),
             Err(source) => Err(RegistryError::UnknownRole {
                 file: file_name.to_string(),
                 role,
@@ -455,8 +483,11 @@ mod tests {
 
     #[test]
     fn tools_for_role_devnet() {
-        // Yaci DevKit is a local devnet, so it fills the devnet role (not infra).
-        assert_eq!(sorted_ids_for_role(&registry(), Role::Devnet), vec!["yaci"]);
+        // Local devnets fill the devnet role. Dingo also fills infrastructure.
+        assert_eq!(
+            sorted_ids_for_role(&registry(), Role::Devnet),
+            vec!["dingo", "yaci"]
+        );
     }
 
     #[test]

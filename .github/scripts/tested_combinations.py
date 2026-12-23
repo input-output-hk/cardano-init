@@ -54,12 +54,14 @@ def combination(flags, names):
 
 def render(matrix, names):
     rows = {}
-    for section in ("smoke", "devnet"):
-        for row in matrix.get(section, []):
-            rows.setdefault(combination(row["flags"], names), set()).add(section)
+    for row in matrix.get("smoke", []):
+        rows.setdefault(combination(row["flags"], names), set()).add("smoke")
+    # A devnet row runs on the devnet it names; Yaci DevKit when it names none.
+    for row in matrix.get("devnet", []):
+        rows.setdefault(combination(row["flags"], names), set()).add(row.get("devnet", "yaci"))
     lines = [
-        "| Combination | Builds and passes its tests | Runs end to end on Yaci DevKit |",
-        "|-------------|:---------------------------:|:------------------------------:|",
+        "| Combination | Builds and passes its tests | Runs end to end on Yaci DevKit | Runs end to end on Dingo |",
+        "|-------------|:---------------------------:|:------------------------------:|:------------------------:|",
     ]
     # Single tools first, then pairs, then fullstack; alphabetical within each.
     def order(label):
@@ -68,8 +70,9 @@ def render(matrix, names):
 
     for label in sorted(rows, key=order):
         # A devnet row runs the project's `just test` too, so it also covers build and test.
-        devnet = "✅" if "devnet" in rows[label] else ""
-        lines.append(f"| {label} | ✅ | {devnet} |")
+        yaci = "✅" if "yaci" in rows[label] else ""
+        dingo = "✅" if "dingo" in rows[label] else ""
+        lines.append(f"| {label} | ✅ | {yaci} | {dingo} |")
     return "\n".join(lines)
 
 

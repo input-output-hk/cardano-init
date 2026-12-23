@@ -8,8 +8,8 @@
 # on-chain tool produced, so build an on-chain component first. Where
 # transactions go is decided by the shared ../.env — this component never names
 # the tool that wrote it:
-#   • INDEXER_URL set (a local devnet, e.g. Yaci DevKit's `just dev`) → that
-#     devnet, with its built-in test wallet. No API key needed.
+#   • INDEXER_URL set (a local devnet, e.g. the devnet component's `just dev`)
+#     → that devnet, with a test wallet funded from its faucet. No API key needed.
 #   • INDEXER_URL absent → Demeter (needs DEMETER_API_KEY + MNEMONIC in
 #     .env.local — see .env.example).
 
@@ -20,7 +20,7 @@ build:
 # Emulator tests of the create/redeem flow — no blockchain, milliseconds per
 # test. They parameterise the blueprint's validators, so they run only once an
 # on-chain component has produced ../{{ blueprint_path }} (skipped otherwise).
-# With a Yaci devnet running, the flow also runs on it.
+# With a local devnet running, the flow also runs on it.
 test:
     @sbt test
 

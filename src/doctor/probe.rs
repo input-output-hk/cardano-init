@@ -222,6 +222,14 @@ impl ComponentKind {
         }
     }
 
+    /// The role this component fills; `None` for the fullstack `protocol/`.
+    pub fn role(self) -> Option<Role> {
+        match self {
+            ComponentKind::Role(role) => Some(role),
+            ComponentKind::Protocol => None,
+        }
+    }
+
     /// The component's directory relative to the project root.
     fn dir(self) -> &'static str {
         match self {
@@ -714,6 +722,24 @@ mod tests {
         let result = scan_project(root, &registry());
         assert_eq!(result.components.len(), 1);
         assert_eq!(result.components[0].tool_id, "lucid");
+        assert!(result.unrecognized.is_empty());
+    }
+
+    #[test]
+    fn scan_identifies_dingo_devnet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("devnet/scripts")).unwrap();
+        fs::write(
+            root.join("devnet/scripts/fund.mjs"),
+            "// Pays lovelace from the Dingo devnet faucet to an address\n",
+        )
+        .unwrap();
+
+        let result = scan_project(root, &registry());
+        assert_eq!(result.components.len(), 1);
+        assert_eq!(result.components[0].kind, ComponentKind::Role(Role::Devnet));
+        assert_eq!(result.components[0].tool_id, "dingo");
         assert!(result.unrecognized.is_empty());
     }
 

@@ -165,7 +165,7 @@ The registry has 21 tools (✅ supported · 🔌 supported, provisioned through 
 | On-chain | Off-chain | Devnet | Infrastructure | Formal methods |
 |----------|-----------|--------|----------------|----------------|
 | ✅ Aiken | ✅ MeshJS | ✅ Yaci DevKit | 🔌 Kupo | 🚧 Blaster |
-| ✅ Scalus | ✅ Scalus | | 🔌 Ogmios | |
+| ✅ Scalus | ✅ Scalus | ✅ Dingo | 🔌 Ogmios | |
 | ✅ Plinth | ✅ Evolution SDK | | 🔌 Dolos | |
 | ✅ Plutarch | 🧪 Tx3 | | 🔌 Tx Submit API | |
 | 🧪 Pebble | ✅ Lucid Evolution | | 🔌 Cardano Node | |

@@ -1,6 +1,8 @@
 """Configuration from the environment, and the provider + wallet it describes."""
 
 import os
+import subprocess
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
@@ -45,13 +47,16 @@ class GiftCardEnv:
 
     `indexer_url` set means a local Blockfrost-compatible API; otherwise
     Demeter's Blockfrost-compatible API, which needs `demeter_api_key`.
-    `yaci_admin_url` set means that API is a Yaci devnet with a faucet.
+    `yaci_admin_url` set means that API is a Yaci devnet with a faucet;
+    `fund_script` set means another local devnet that funds wallets through
+    that Node script.
     """
 
     network: str
     mnemonic: str
     indexer_url: str = ""
     yaci_admin_url: str = ""
+    fund_script: str = ""
     demeter_api_key: str = ""
 
     @property
@@ -90,6 +95,7 @@ def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
         mnemonic=mnemonic,
         indexer_url=indexer_url,
         yaci_admin_url=read("YACI_ADMIN_URL").rstrip("/"),
+        fund_script=read("DEVNET_FUND_SCRIPT"),
         demeter_api_key=api_key,
     )
 
@@ -142,17 +148,31 @@ def wallet_from_mnemonic(mnemonic: str, network: Network) -> Wallet:
     return Wallet(payment, address)
 
 
-def topup_on_devnet(env: GiftCardEnv, address: Address, ada: int) -> bool:
-    """Fund an address from a Yaci devnet's faucet. `ada` is in ADA, not lovelace.
+def fund_on_devnet(env: GiftCardEnv, address: Address, lovelace: int) -> bool:
+    """Fund an address from a local devnet's faucet: Yaci DevKit's top-up API, or
+    the DEVNET_FUND_SCRIPT another devnet publishes, which returns once the
+    payment is indexed.
 
-    Returns False, doing nothing, on any other provider.
+    Returns False, doing nothing, off a devnet.
     """
-    if not env.yaci_admin_url:
-        return False
-    response = requests.post(
-        f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
-        json={"address": str(address), "adaAmount": ada},
-        timeout=30,
-    )
-    response.raise_for_status()
-    return True
+    if env.yaci_admin_url:
+        # Yaci DevKit answers HTTP 500 when a top-up fails, and sometimes never
+        # answers at all, both intermittently: bound and retry each attempt.
+        for attempt in range(1, 6):
+            try:
+                response = requests.post(
+                    f"{env.yaci_admin_url}/local-cluster/api/addresses/topup",
+                    # Yaci's top-up takes whole ADA.
+                    json={"address": str(address), "adaAmount": lovelace // 1_000_000},
+                    timeout=20,
+                )
+                response.raise_for_status()
+                return True
+            except requests.RequestException:
+                if attempt == 5:
+                    raise
+            time.sleep(2)
+    if env.fund_script:
+        subprocess.run(["node", env.fund_script, str(address), str(lovelace)], check=True)
+        return True
+    return False
