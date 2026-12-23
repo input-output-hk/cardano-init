@@ -47,3 +47,6 @@ jobs:
 
       - name: Every installer is tested or excluded, and the docs table is current
         run: python3 .github/scripts/verify_installers.py --check
+
+      - name: Installer-check retry rule
+        run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
