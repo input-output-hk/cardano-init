@@ -212,6 +212,38 @@ mod tests {
     }
 
     #[test]
+    fn evolution_with_kupo_only_is_incompatible() {
+        let reg = registry();
+        // Kupo indexes the chain but can't submit or evaluate transactions, so
+        // it is only half of a Kupmios provider — on its own it can't drive
+        // Evolution. A Kupo-only selection must be rejected, not accepted just
+        // because Evolution lists `ogmios` for the Kupmios pairing.
+        let sel = vec![
+            a(Role::OffChain, "evolution"),
+            a(Role::Infrastructure, "kupo"),
+        ];
+        let inc = check(&sel, &reg).expect("evolution + kupo-only should be incompatible");
+        assert_eq!(inc.off_chain_id, "evolution");
+        assert!(!inc.self_hosted);
+        assert!(inc.providers.iter().any(|p| p.id == "kupo"));
+        assert!(
+            inc.reason.contains("Ogmios"),
+            "reason should name the missing capability: {}",
+            inc.reason
+        );
+        assert!(
+            inc.compatible_providers.iter().any(|p| p == "ogmios"),
+            "report should name Ogmios as a working provider: {:?}",
+            inc.compatible_providers
+        );
+        assert!(
+            !inc.compatible_providers.iter().any(|p| p == "kupo"),
+            "kupo must not be advertised as a provider for evolution: {:?}",
+            inc.compatible_providers
+        );
+    }
+
+    #[test]
     fn evolution_with_dolos_infra_is_incompatible() {
         let reg = registry();
         // Evolution has no UTxORPC provider, so Dolos (u5c only) can't feed it.

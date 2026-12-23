@@ -61,6 +61,8 @@ Each off-chain tool can connect to some providers and not to others. `cardano-in
 - Pass `--ignore-warning` to generate the project anyway. The error becomes a warning.
 - Interactive mode hides the options that would not work.
 
+Some providers work only in pairs. Kupo indexes the chain, but submitting and evaluating transactions is Ogmios's job, and Evolution SDK only reaches the chain through a Kupmios provider that needs **both**. So `--off-chain evolution --infra kupo` is rejected — the error points you at `--infra ogmios` (or `--devnet yaci`), and `--infra kupo --infra ogmios` works. For Blaze, Apollo, and Lucid Evolution, `--infra kupo` is still accepted.
+
 ## Experimental tools
 
 A tool is **experimental** when the tool itself is still in development, or when its `cardano-init` template does not yet pass every build check. Experimental tools still generate, but you must opt in:
