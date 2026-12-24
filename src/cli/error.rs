@@ -2,7 +2,7 @@
 //! §2.3–2.5): exit code, stable `code()` slug, and structured `context()`.
 
 use crate::doctor::catalog::CatalogError;
-use crate::registry::compat::Incompatibility;
+use crate::registry::compat::{Incompatibility, IncompatibilityKind};
 use crate::registry::era::EraMismatch;
 use crate::registry::loader::RegistryError;
 use crate::scaffold::ScaffoldError;
@@ -227,13 +227,28 @@ impl From<Incompatibility> for CliError {
             .join(", ");
 
         // miette owns the `help:` indentation, so these lines carry none.
-        let providers_line = if !inc.compatible_providers.is_empty() {
+        let providers_line = if inc.kind == IncompatibilityKind::DevnetUnsupported {
+            // Infra on a public network still works; the devnet never does.
+            let infra = if inc.compatible_providers.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nInfrastructure that works with {}: {}",
+                    inc.off_chain_name,
+                    inc.compatible_providers.join(", ")
+                )
+            };
+            format!(
+                "{} only targets public networks — omit the devnet selection.{infra}",
+                inc.off_chain_name
+            )
+        } else if !inc.compatible_providers.is_empty() {
             format!(
                 "Providers that work with {}: {}",
                 inc.off_chain_name,
                 inc.compatible_providers.join(", ")
             )
-        } else if inc.self_hosted {
+        } else if inc.kind == IncompatibilityKind::SelfHostedDevnet {
             format!(
                 "{} provides its own devnet — omit the provider selection.",
                 inc.off_chain_name

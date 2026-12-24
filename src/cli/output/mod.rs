@@ -20,11 +20,11 @@ use self::layout::{panel_lines, print_panel, print_rule, wrap};
 use super::CliError;
 use super::git::InitOutcome;
 use super::theme;
-use crate::contract::DIR_PROTOCOL;
+use crate::contract::{DIR_PROTOCOL, ENV_NETWORK};
 use crate::doctor::Report;
 use crate::registry::compat::Incompatibility;
 use crate::registry::loader::Registry;
-use crate::registry::types::{Role, Selection, ToolDef};
+use crate::registry::types::{Network, NetworkSupport, Role, Selection, ToolDef};
 use crate::scaffold::planner::{self, FilePlan};
 
 const SCHEMA_VERSION: u32 = 1;
@@ -222,6 +222,33 @@ pub fn print_incompatibility_warning(inc: &Incompatibility) {
     );
 }
 
+/// Warn that the project's network (kept in its `.env`) isn't one the
+/// off-chain tool supports.
+pub fn print_unsupported_network_warning(
+    tool: &ToolDef,
+    networks: &NetworkSupport,
+    network: Network,
+) {
+    let first = networks.public.first().copied().unwrap_or(Network::Preview);
+    println!();
+    println!(
+        "  {} {} {}",
+        theme::warn_mark(),
+        theme::warn_strong("Unsupported network:"),
+        theme::warn_strong(format!("{} doesn't support {network}", tool.name)),
+    );
+    println!(
+        "    {}",
+        theme::warn(format!("It supports {}.", networks.label()))
+    );
+    println!(
+        "    {}",
+        theme::warn(format!(
+            "Set {ENV_NETWORK}={first} in .env (with a Demeter API key for it) before running it."
+        ))
+    );
+}
+
 /// Why a mixed-era warning is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EraWarning {
@@ -311,8 +338,17 @@ fn summary_rows(selection: &Selection, registry: &Registry) -> Vec<String> {
             c.kebab
         ));
     }
+    // Say why the default moved off preview (an off-chain tool without it).
+    let network_note = crate::registry::compat::unsupported_network(
+        &selection.assignments,
+        Network::Preview,
+        registry,
+    )
+    .map_or_else(String::new, |(tool, _)| {
+        theme::dim(format!("  · {} has no preview", tool.name)).to_string()
+    });
     rows.push(format!(
-        "{NETWORK_LABEL:<label_w$}  {}",
+        "{NETWORK_LABEL:<label_w$}  {}{network_note}",
         theme::accent(&selection.network)
     ));
     if selection.nix {

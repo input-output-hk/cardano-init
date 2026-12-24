@@ -12,7 +12,7 @@ use super::oneshot::validate_project_name;
 use super::output::EraWarning;
 use super::{CliError, output, theme};
 use crate::registry::loader::Registry;
-use crate::registry::types::{Network, Role, RoleAssignment, Selection, ToolDef};
+use crate::registry::types::{Role, RoleAssignment, Selection, ToolDef};
 
 /// Run the interactive wizard, returning a confirmed `Selection`.
 ///
@@ -65,11 +65,13 @@ pub fn run_interactive(
         .with_prompt("Add a spec/ folder for the protocol specification?")
         .default(true)
         .interact()?;
-    // Always preview; switch networks by editing CARDANO_NETWORK in the generated .env.
+    // Preview unless the off-chain tool doesn't support it; switch networks by
+    // editing CARDANO_NETWORK in the generated .env.
+    let network = crate::registry::compat::default_network(&assignments, registry);
     let selection = Selection {
         project_name,
         assignments,
-        network: Network::Preview,
+        network,
         nix,
         spec,
         contracts_library,

@@ -83,4 +83,4 @@ Each tool's template targets one Cardano ledger era, such as Conway or Dijkstra.
 
 ## Networks
 
-Generated projects use the **preview** testnet. To change the network, edit `CARDANO_NETWORK` in the generated `.env`.
+Generated projects use the **preview** testnet. If your off-chain tool doesn't support preview, the project starts on the first network it does support, such as preprod. To change the network, edit `CARDANO_NETWORK` in the generated `.env`.

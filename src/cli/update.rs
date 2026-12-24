@@ -138,6 +138,13 @@ fn finish_update(
         output::print_era_mismatch_warning(&mismatch, warning);
     }
     super::compat_gate(new, registry, flags.ignore_warning, json)?;
+    // The network lives in the user's .env, which an update never rewrites.
+    if let Some((tool, networks)) =
+        crate::registry::compat::unsupported_network(&new.assignments, new.network, registry)
+        && !json
+    {
+        output::print_unsupported_network_warning(tool, networks, new.network);
+    }
 
     let plan = update::plan_update(old, new, registry)?;
 

@@ -3,7 +3,7 @@
 
 use super::CliError;
 use crate::registry::loader::Registry;
-use crate::registry::types::{Network, Role, RoleAssignment, Selection};
+use crate::registry::types::{Role, RoleAssignment, Selection};
 
 /// The role flags shared by one-shot `init` and `add`, borrowed from either.
 #[derive(Debug, Default, Clone, Copy)]
@@ -156,11 +156,13 @@ pub fn build_selection(
         return Err(CliError::NoRolesSelected);
     }
 
-    // Always preview; switch networks by editing CARDANO_NETWORK in the generated .env.
+    // Preview unless the off-chain tool doesn't support it; switch networks by
+    // editing CARDANO_NETWORK in the generated .env.
+    let network = crate::registry::compat::default_network(&assignments, registry);
     Ok(Selection {
         project_name: name.to_string(),
         assignments,
-        network: Network::Preview,
+        network,
         nix,
         spec,
         contracts_library,
@@ -345,8 +347,28 @@ mod tests {
         assert_eq!(sel.assignments.len(), 3);
         assert!(sel.nix);
         assert!(sel.spec);
-        // Network is fixed at scaffold time; switching is a `.env` edit.
+        // Preview by default; switching later is a `.env` edit.
         assert_eq!(sel.network.to_string(), "preview");
+    }
+
+    #[test]
+    fn network_defaults_to_first_supported_by_off_chain() {
+        use crate::registry::types::{Network, NetworkSupport};
+        let mut reg = registry();
+        reg.set_networks_for_test(
+            "meshjs",
+            NetworkSupport {
+                public: vec![Network::Preprod, Network::Mainnet],
+                devnet: false,
+            },
+        );
+        let roles = RoleFlags {
+            on_chain: Some("aiken"),
+            off_chain: Some("meshjs"),
+            ..RoleFlags::default()
+        };
+        let sel = build_selection("test-proj", &roles, false, true, false, &reg).unwrap();
+        assert_eq!(sel.network, Network::Preprod);
     }
 
     #[test]
