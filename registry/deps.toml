@@ -19,8 +19,17 @@
 #             prints. Override with `{ args = [...] }`, or
 #             `{ npm = "<package>" }` to read the package.json behind the binary
 #             without running it.
-#   after_upgrade  optional command chained onto every upgrade command, for
-#             deps that download their own components.
+#   cache     optional, for npm deps that download and cache their own
+#             components (which an upgrade leaves behind):
+#               refresh    re-downloads them; chained onto every upgrade
+#                          command, and the fix when the cache is stale
+#               component  the cached component's name, for the report
+#               expected   { file, key }: the version the installed dep wants,
+#                          `key` in a key=value `file` inside its npm package
+#                          (`*` matches within one path segment)
+#               cached     command printing the cached component's version
+#                          (`~/` is the home directory)
+#             `doctor` reports the cache as stale when the two versions differ.
 #
 # Installer keys must be declared in registry/installers.toml (undeclared →
 # load error), which says how each installer is detected and bootstrapped.
@@ -142,9 +151,16 @@ docs = "https://devkit.yaci.xyz"
 install = [{ npm = "npm install -g @bloxbean/yaci-devkit{{ version | prefix('@') }}" }]
 upgrade = [{ npm = "npm install -g @bloxbean/yaci-devkit{{ version | prefix('@') or '@latest' }}" }]
 version = { npm = "@bloxbean/yaci-devkit" }
+
 # The CLI caches cardano-node, yaci-store, etc. under ~/.yaci-cli and keeps
 # them across upgrades; a newer CLI with the old node fails to start a devnet.
-after_upgrade = "yaci-devkit download --overwrite"
+# Each platform package lists the versions it downloads in
+# config/download.properties.
+[yaci-devkit.cache]
+refresh = "yaci-devkit download --overwrite"
+component = "cardano-node"
+expected = { file = "node_modules/@bloxbean/yaci-devkit-*/config/download.properties", key = "node.version" }
+cached = ["~/.yaci-cli/cardano-node/bin/cardano-node", "--version"]
 
 # --- installer-provider deps (reached via installer `bootstrap` lists) ---
 
