@@ -396,6 +396,9 @@ pub struct Reconstructed {
     pub low_confidence: Vec<&'static str>,
     /// `cardano-up` packages in `infra/Justfile` that map to no registry tool.
     pub unknown_infra: Vec<String>,
+    /// Whether `root` holds any component directory, recognized or not (the
+    /// same rule `doctor` uses for "No Cardano project detected").
+    pub project_detected: bool,
 }
 
 /// Reconstruct the [`Selection`] that would (re)generate the project at `root`.
@@ -405,6 +408,7 @@ pub struct Reconstructed {
 /// `flake.nix`, `spec/` and the directory name.
 pub fn reconstruct(root: &Path, registry: &Registry) -> Reconstructed {
     let scan = scan_project(root, registry);
+    let project_detected = !(scan.components.is_empty() && scan.unrecognized.is_empty());
 
     let mut assignments = Vec::new();
     let mut low_confidence = Vec::new();
@@ -460,6 +464,7 @@ pub fn reconstruct(root: &Path, registry: &Registry) -> Reconstructed {
         unrecognized: scan.unrecognized,
         low_confidence,
         unknown_infra,
+        project_detected,
     }
 }
 
